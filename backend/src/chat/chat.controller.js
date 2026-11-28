@@ -3,7 +3,7 @@ import Conversation from "../models/conversation.model.js";
 import OpenAI from "openai";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import Message from "../models/message.model.js";
-import User from "../auth/auth.model.js";
+import User, { getUserQuotaStatus } from "../auth/auth.model.js";
 import Document from "../rag/documents.model.js";
 import DocumentChunk from "../rag/documentChunks.model.js";
 import { getEmbedding } from "../rag/rag.controller.js";
@@ -252,328 +252,10 @@ export const sanitizeErrorMessage = (err) => {
 };
 
 /**
- * Retrieve relevant chunks with hybrid fallback & deduplication
+ * Retrieve relevant chunks via guaranteed hybrid search (exact in-memory cosine + BM25/keyword + RRF)
  */
-export const retrieveRelevantChunks = async ({
-  queryText,
-  userId,
-  documentId,
-  queryVector,
-  limit = 10,
-  minSimilarity = 0.45,
-}) => {
-  let vectorResults = [];
-
-  // 1. Vector Search Query scoped strictly to userId and documentId
-  if (documentId && mongoose.Types.ObjectId.isValid(documentId)) {
-    try {
-      vectorResults = await DocumentChunk.aggregate([
-        {
-          $vectorSearch: {
-            index: "vector_index",
-            path: "embedding",
-            queryVector: queryVector,
-            numCandidates: 150,
-            limit: limit * 2,
-            filter: {
-              userId: new mongoose.Types.ObjectId(userId),
-              documentId: new mongoose.Types.ObjectId(documentId),
-            },
-          },
-        },
-        {
-          $project: {
-            _id: 1,
-            text: 1,
-            fileName: 1,
-            metadata: 1,
-            documentId: 1,
-            score: { $meta: "vectorSearchScore" },
-          },
-        },
-      ]);
-    } catch (vectorSearchError) {
-      console.warn(
-        `Vector search failed for document, falling back to in-memory: ${vectorSearchError.message}`,
-      );
-      // Safety guard: cap in-memory fallback to 150 chunks to prevent heap exhaustion
-      const allChunks = await DocumentChunk.find({
-        userId: new mongoose.Types.ObjectId(userId),
-        documentId: new mongoose.Types.ObjectId(documentId),
-      })
-        .limit(150)
-        .lean();
-
-      const scored = scoreAndSortChunks(queryVector, allChunks, limit * 2);
-      const allChunksMap = new Map(allChunks.map((c) => [c._id.toString(), c]));
-      vectorResults = scored.map((r) => {
-        const original = allChunksMap.get(r._id.toString());
-        return {
-          ...r,
-          documentId: original ? original.documentId : undefined,
-        };
-      });
-    }
-  }
-
-  // Similarity Threshold Filtering
-  const filteredVectorResults = vectorResults.filter((chunk) => {
-    const score = Number(chunk.score);
-    return !isNaN(score) && score >= minSimilarity;
-  });
-
-  let lexicalResults = [];
-
-  // 2. Lexical Keyword Fallback (if vector hits are fewer than 5)
-  if (filteredVectorResults.length < 5) {
-    const stopwords = new Set([
-      "a",
-      "about",
-      "above",
-      "after",
-      "again",
-      "against",
-      "all",
-      "am",
-      "an",
-      "and",
-      "any",
-      "are",
-      "aren't",
-      "as",
-      "at",
-      "be",
-      "because",
-      "been",
-      "before",
-      "being",
-      "below",
-      "between",
-      "both",
-      "but",
-      "by",
-      "can",
-      "can't",
-      "cannot",
-      "could",
-      "couldn't",
-      "did",
-      "didn't",
-      "do",
-      "does",
-      "doesn't",
-      "doing",
-      "don't",
-      "down",
-      "during",
-      "each",
-      "few",
-      "for",
-      "from",
-      "further",
-      "had",
-      "hadn't",
-      "has",
-      "hasn't",
-      "have",
-      "haven't",
-      "having",
-      "he",
-      "he'd",
-      "he'll",
-      "he's",
-      "her",
-      "here",
-      "here's",
-      "hers",
-      "herself",
-      "him",
-      "himself",
-      "his",
-      "how",
-      "how's",
-      "i",
-      "i'd",
-      "i'll",
-      "i'm",
-      "i've",
-      "if",
-      "in",
-      "into",
-      "is",
-      "isn't",
-      "it",
-      "it's",
-      "its",
-      "itself",
-      "let's",
-      "me",
-      "more",
-      "most",
-      "mustn't",
-      "my",
-      "myself",
-      "no",
-      "nor",
-      "not",
-      "of",
-      "off",
-      "on",
-      "once",
-      "only",
-      "or",
-      "other",
-      "ought",
-      "our",
-      "ours",
-      "ourselves",
-      "out",
-      "over",
-      "own",
-      "same",
-      "shan't",
-      "she",
-      "she'd",
-      "she'll",
-      "she's",
-      "should",
-      "shouldn't",
-      "so",
-      "some",
-      "such",
-      "than",
-      "that",
-      "that's",
-      "the",
-      "their",
-      "theirs",
-      "them",
-      "themselves",
-      "then",
-      "there",
-      "there's",
-      "these",
-      "they",
-      "they'd",
-      "they'll",
-      "they're",
-      "they've",
-      "this",
-      "those",
-      "through",
-      "to",
-      "too",
-      "under",
-      "until",
-      "up",
-      "very",
-      "was",
-      "wasn't",
-      "we",
-      "we'd",
-      "we'll",
-      "we're",
-      "we've",
-      "were",
-      "weren't",
-      "what",
-      "what's",
-      "when",
-      "when's",
-      "where",
-      "where's",
-      "which",
-      "while",
-      "who",
-      "who's",
-      "whom",
-      "why",
-      "why's",
-      "with",
-      "won't",
-      "would",
-      "wouldn't",
-      "you",
-      "you'd",
-      "you'll",
-      "you're",
-      "you've",
-      "your",
-      "yours",
-      "yourself",
-      "yourselves",
-    ]);
-
-    // Escape regex special characters to prevent ReDoS attacks
-    const escapeRegex = (s = "") => s.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, "\\$&");
-
-    const words = queryText.toLowerCase().match(/\w+/g) || [];
-    const keywords = [
-      ...new Set(words.filter((w) => w.length > 2 && !stopwords.has(w))),
-    ];
-
-    const lexicalFilter = {
-      userId: new mongoose.Types.ObjectId(userId),
-      documentId: new mongoose.Types.ObjectId(documentId),
-    };
-
-    if (keywords.length > 0) {
-      lexicalFilter.$or = keywords.map((kw) => ({
-        text: { $regex: escapeRegex(kw), $options: "i" },
-      }));
-    } else {
-      lexicalFilter.text = { $regex: escapeRegex(queryText), $options: "i" };
-    }
-
-    try {
-      lexicalResults = await DocumentChunk.find(lexicalFilter)
-        .limit(limit)
-        .lean();
-    } catch (lexicalError) {
-      console.error(`Lexical lookup failed: ${lexicalError.message}`);
-    }
-  }
-
-  // 3. Reciprocal Rank Fusion (RRF: score = 1 / (60 + rank))
-  const chunkMap = new Map();
-
-  filteredVectorResults.forEach((chunk, index) => {
-    const id = chunk._id.toString();
-    const rank = index + 1;
-    const rrf = 1 / (60 + rank);
-    chunkMap.set(id, {
-      chunk,
-      rrfScore: rrf,
-      vectorScore: chunk.score,
-    });
-  });
-
-  lexicalResults.forEach((chunk, index) => {
-    const id = chunk._id.toString();
-    const rank = index + 1;
-    const rrf = 1 / (60 + rank);
-    if (chunkMap.has(id)) {
-      const existing = chunkMap.get(id);
-      existing.rrfScore += rrf;
-    } else {
-      chunkMap.set(id, {
-        chunk,
-        rrfScore: rrf,
-        vectorScore: 0,
-      });
-    }
-  });
-
-  const fusedResults = Array.from(chunkMap.values())
-    .sort((a, b) => b.rrfScore - a.rrfScore)
-    .map((entry) => ({
-      ...entry.chunk,
-      rrfScore: entry.rrfScore,
-      score: entry.vectorScore || Number((entry.rrfScore * 60).toFixed(4)),
-    }));
-
-  return fusedResults.slice(0, limit);
-};
+import { retrieveRelevantChunks, hybridSearch } from "../rag/hybridSearch.js";
+export { retrieveRelevantChunks, hybridSearch };
 
 /**
  * Handle incoming chat message (Clean REST API)
@@ -679,10 +361,32 @@ export const handleChatMessage = async (req, res) => {
 
     // Load User Preferences & BYOK Configuration
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences",
+      "customLlmConfig ragPreferences plan usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
+
+    // Check custom BYOK key vs system default Groq quota
+    const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
+    const provider = userRecord?.customLlmConfig?.preferredProvider;
+    const hasCustomKey = Boolean(
+      useCustomKeys && (
+        (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
+        (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
+      ),
+    );
+
+    if (!hasCustomKey) {
+      const quota = await getUserQuotaStatus(userRecord);
+      if (quota.tokens.used >= quota.tokens.limit) {
+        return res.status(429).json({
+          success: false,
+          error: "Monthly AI token quota reached. Add your own API key in Settings or wait for your monthly reset.",
+          message: "Monthly AI token quota reached. Add your own API key in Settings or wait for your monthly reset.",
+          quota,
+        });
+      }
+    }
 
     const { indexToCitationMap } = buildCitationMap(results, resolvedDocId, parentDoc);
     const systemPrompt = buildSystemPromptWithXML(results, parentDoc, { ragPreferences });
@@ -703,10 +407,6 @@ export const handleChatMessage = async (req, res) => {
       })),
       { role: "user", content: maskedUserQuery },
     ];
-
-    // 7. Check for User Custom BYOK Configuration
-    const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
-    const provider = userRecord?.customLlmConfig?.preferredProvider;
 
     let assistantResponseText = "";
     let executionSuccess = false;
@@ -822,12 +522,29 @@ export const handleChatMessage = async (req, res) => {
       updatedAt: new Date(),
     });
 
+    // Record LLM Token Usage
+    const promptChars = groqMessages.reduce(
+      (sum, m) => sum + (m.content?.length || 0),
+      0,
+    );
+    const responseChars = (assistantResponseText || "").length;
+    const totalTokens = Math.ceil((promptChars + responseChars) / 4);
+
+    if (!hasCustomKey && totalTokens > 0) {
+      await User.updateOne(
+        { _id: req.user._id },
+        { $inc: { "usage.tokensUsedThisMonth": totalTokens } },
+      );
+    }
+    const updatedQuota = await getUserQuotaStatus(req.user._id);
+
     return res.status(200).json({
       success: true,
       answer: assistantResponseText,
       userMessage: userMsg,
       assistantMessage: assistantMsg,
       citations,
+      quota: updatedQuota,
       conversationId: conversation._id,
       sessionId: conversation._id,
     });
@@ -966,10 +683,35 @@ export const handleChatStream = async (req, res) => {
     });
 
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences",
+      "customLlmConfig ragPreferences plan usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
+
+    // Check custom BYOK key vs system default Groq quota
+    const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
+    const provider = userRecord?.customLlmConfig?.preferredProvider;
+    const hasCustomKey = Boolean(
+      useCustomKeys && (
+        (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
+        (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
+      ),
+    );
+
+    if (!hasCustomKey) {
+      const quota = await getUserQuotaStatus(userRecord);
+      if (quota.tokens.used >= quota.tokens.limit) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: "error",
+            message:
+              "Monthly AI token quota reached. Add your own API key in Settings or wait for your monthly reset.",
+            quota,
+          })}\n\n`,
+        );
+        return endStream();
+      }
+    }
 
     const { indexToCitationMap, candidateCitations } = buildCitationMap(results, resolvedDocId, parentDoc);
     const systemPrompt = buildSystemPromptWithXML(results, parentDoc, { ragPreferences });
@@ -1005,10 +747,6 @@ export const handleChatStream = async (req, res) => {
       })),
       { role: "user", content: maskedUserQuery },
     ];
-
-    // 8. Stream Generation Across Providers
-    const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
-    const provider = userRecord?.customLlmConfig?.preferredProvider;
 
     let fullResponse = "";
     let executionSuccess = false;
@@ -1125,14 +863,30 @@ export const handleChatStream = async (req, res) => {
       updatedAt: new Date(),
     });
 
-    // 10. Emit Verified Citations and Completion Signal
+    // Record LLM Token Usage
+    const promptChars = groqMessages.reduce(
+      (sum, m) => sum + (m.content?.length || 0),
+      0,
+    );
+    const responseChars = (fullResponse || "").length;
+    const totalTokens = Math.ceil((promptChars + responseChars) / 4);
+
+    if (!hasCustomKey && totalTokens > 0) {
+      await User.updateOne(
+        { _id: req.user._id },
+        { $inc: { "usage.tokensUsedThisMonth": totalTokens } },
+      );
+    }
+    const updatedQuota = await getUserQuotaStatus(req.user._id);
+
+    // 10. Emit Verified Citations and Completion Signal with updated live quota
     res.write(`data: ${JSON.stringify({
       type: "citations_verified",
       citations: verifiedCitations,
       assistantMessageId: assistantMsg._id,
     })}\n\n`);
 
-    res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
+    res.write(`data: ${JSON.stringify({ type: "done", quota: updatedQuota })}\n\n`);
     endStream();
   } catch (error) {
     console.error("[handleChatStream Error]:", error);
@@ -1342,10 +1096,35 @@ export const editChatMessage = async (req, res) => {
     });
 
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences",
+      "customLlmConfig ragPreferences plan usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
+
+    // Check custom BYOK key vs system default Groq quota
+    const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
+    const provider = userRecord?.customLlmConfig?.preferredProvider;
+    const hasCustomKey = Boolean(
+      useCustomKeys && (
+        (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
+        (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
+      ),
+    );
+
+    if (!hasCustomKey) {
+      const quota = await getUserQuotaStatus(userRecord);
+      if (quota.tokens.used >= quota.tokens.limit) {
+        res.write(
+          `data: ${JSON.stringify({
+            type: "error",
+            message:
+              "Monthly AI token quota reached. Add your own API key in Settings or wait for your monthly reset.",
+            quota,
+          })}\n\n`,
+        );
+        return endStream();
+      }
+    }
 
     const { indexToCitationMap } = buildCitationMap(results, resolvedDocId, null);
     const systemPrompt = buildSystemPromptWithXML(results, null, { ragPreferences });

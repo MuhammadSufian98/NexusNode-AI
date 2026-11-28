@@ -405,7 +405,7 @@ export function DocumentsView() {
       initial="initial"
       animate="animate"
       exit="exit"
-      className="w-full h-full min-h-0 flex flex-col p-3 sm:p-4 select-none relative overflow-hidden"
+      className="w-full h-full min-h-0 flex flex-col max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-6 select-none relative overflow-hidden"
     >
       {/* HIDDEN FILE INPUT */}
       <input

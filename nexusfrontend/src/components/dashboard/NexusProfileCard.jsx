@@ -26,6 +26,8 @@ import {
   Loader2,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { useAuth } from "@/store";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
 /**
  * Supercell ID inspired Interactive 3D Membership Card with weighted, damped physics
@@ -65,6 +67,30 @@ export default function NexusProfileCard({
       profile?.metrics?.conversations,
     ]
   );
+
+  const authQuota = useAuth((state) => state.quota);
+  const quota = useMemo(
+    () =>
+      profile?.quota ||
+      authQuota || {
+        plan: "Standard Plan",
+        resetDate: "Dec 1, 2026",
+        tokens: { used: 42500, limit: 100000, percent: 43 },
+        storage: { usedMB: 18.4, limitMB: 50.0, percent: 37 },
+        documents: { used: 6, limit: 20, percent: 30 },
+      },
+    [profile?.quota, authQuota]
+  );
+
+  const storagePercent = quota.storage?.percent ?? 37;
+  const tokensPercent = quota.tokens?.percent ?? 43;
+  const overallUsagePercent = Math.max(storagePercent, tokensPercent);
+
+  // 44px x 44px SVG ring geometry
+  const radius = 18;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset =
+    circumference - (overallUsagePercent / 100) * circumference;
 
   // Initials generation
   const initials = useMemo(() => {
@@ -349,15 +375,64 @@ ID: @${email.split("@")[0]}`;
 
             {/* Top Bar Header inside Banner */}
             <div className="relative z-10 flex items-center justify-between">
-              <span className="font-mono text-[10px] font-extrabold tracking-wider text-white/95 uppercase bg-black/25 backdrop-blur-xs px-2.5 py-1 rounded-full border border-white/20">
+              <span className="font-mono text-[10px] font-extrabold tracking-wider text-white/95 uppercase bg-black/25 backdrop-blur-xs px-2.5 py-1 rounded-full border border-white/20 shadow-xs">
                 NexusNode ID
               </span>
 
-              <div className="flex items-center gap-1.5 bg-black/30 backdrop-blur-xs px-2.5 py-1 rounded-full border border-white/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="font-mono text-[9px] font-bold text-white tracking-wide">
-                  Verified
-                </span>
+              {/* Corner Circular Capacity Ring & Status */}
+              <div className="flex items-center gap-1.5">
+                <div className="hidden xs:flex items-center gap-1 bg-black/30 backdrop-blur-xs px-2 py-0.5 rounded-full border border-white/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="font-mono text-[9px] font-bold text-white tracking-wide">
+                    Verified
+                  </span>
+                </div>
+
+                {/* 44px x 44px SVG Circular Progress Ring */}
+                <div
+                  className="relative w-[44px] h-[44px] flex items-center justify-center shrink-0"
+                  title={`${quota.plan || "Standard Plan"} Account Capacity: ${overallUsagePercent}%`}
+                >
+                  <svg
+                    width="44"
+                    height="44"
+                    viewBox="0 0 44 44"
+                    className="w-[44px] h-[44px] -rotate-90 drop-shadow-xs"
+                  >
+                    <circle
+                      cx="22"
+                      cy="22"
+                      r={radius}
+                      stroke="rgba(255, 255, 255, 0.22)"
+                      strokeWidth="3.2"
+                      fill="rgba(0, 0, 0, 0.25)"
+                    />
+                    <circle
+                      cx="22"
+                      cy="22"
+                      r={radius}
+                      stroke="white"
+                      strokeWidth="3.2"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={strokeDashoffset}
+                      strokeLinecap="round"
+                      fill="transparent"
+                      className="transition-all duration-500 ease-out"
+                    />
+                  </svg>
+                  <span className="absolute font-mono text-[11px] font-bold text-white tabular-nums drop-shadow-xs pointer-events-none">
+                    {overallUsagePercent}%
+                  </span>
+
+                  {/* Hover/Focus InfoTooltip on Corner Ring */}
+                  <div className="absolute -top-1 -right-1 z-20">
+                    <InfoTooltip
+                      text={`${quota.plan || "Standard Plan"} • Cloud Storage: ${quota.storage?.usedMB ?? 18.4} MB / ${quota.storage?.limitMB ?? 50} MB (${storagePercent}%) • AI Tokens: ${((quota.tokens?.used ?? 42500) / 1000).toFixed(1)}k / ${((quota.tokens?.limit ?? 100000) / 1000).toFixed(0)}k (${tokensPercent}%)`}
+                      side="bottom"
+                      className="!ml-0 text-white/80 hover:text-white"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 

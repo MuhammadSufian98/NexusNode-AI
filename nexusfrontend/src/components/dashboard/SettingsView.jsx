@@ -24,8 +24,9 @@ import {
   HardDrive,
   Sliders,
   Terminal,
+  Sparkles,
 } from "lucide-react";
-import { useSettingsStore, useDocumentStore } from "@/store";
+import { useSettingsStore, useDocumentStore, useAuth } from "@/store";
 import { useThemeStore } from "@/store/themeStore";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
@@ -91,6 +92,26 @@ export function SettingsView() {
   const setPreset = useThemeStore((state) => state.setPreset);
 
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
+
+  const quota = useAuth((state) => state.quota) || {
+    plan: "Standard Plan",
+    resetDate: "Dec 1, 2026",
+    tokens: { used: 42500, limit: 100000, percent: 43 },
+    storage: { usedMB: 18.4, limitMB: 50.0, percent: 37 },
+    documents: { used: 6, limit: 20, percent: 30 },
+  };
+
+  const storageUsedMB = quota.storage?.usedMB ?? 18.4;
+  const storageLimitMB = quota.storage?.limitMB ?? 50.0;
+  const storagePercent = quota.storage?.percent ?? 37;
+
+  const tokensUsed = quota.tokens?.used ?? 42500;
+  const tokensLimit = quota.tokens?.limit ?? 100000;
+  const tokenPercent = quota.tokens?.percent ?? 43;
+
+  const docsUsed = quota.documents?.used ?? 6;
+  const docsLimit = quota.documents?.limit ?? 20;
+  const docsPercent = quota.documents?.percent ?? 30;
 
   const [activeTab, setActiveTab] = useState("neural");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -227,10 +248,10 @@ export function SettingsView() {
       {/* 2. RIGHT WORKSPACE STAGE                                  */}
       {/* ========================================================= */}
       <section
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar p-4 sm:p-6 lg:p-8"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-6"
         data-lenis-prevent
       >
-        <div className="max-w-3xl mx-auto space-y-6">
+        <div className="max-w-6xl mx-auto space-y-6">
           <AnimatePresence mode="wait">
             {/* ========================================================= */}
             {/* TAB 1: NEURAL ENGINE & BYOK KEYS                         */}
@@ -244,6 +265,170 @@ export function SettingsView() {
                 exit="exit"
                 className="space-y-5"
               >
+                {/* Dedicated Usage & Account Limits Section */}
+                <div className="liquid-glass-card rounded-2xl p-6 space-y-5 border border-border-subtle">
+                  {/* Section Header */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle/60 pb-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-text-muted">
+                          Account Allowance
+                        </span>
+                        <InfoTooltip text="Live monthly quotas for your account tier. Token counts automatically update after each chat response." />
+                      </div>
+                      <h3 className="text-base sm:text-lg font-extrabold text-text-primary tracking-tight">
+                        Usage & Account Limits
+                      </h3>
+                      <p className="font-mono text-xs text-text-muted flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                        <span>Resets on {quota.resetDate || "Dec 1, 2026"}</span>
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-start sm:self-auto">
+                      <span className="px-3 py-1 rounded-full bg-accent-soft border border-accent/25 text-accent font-mono text-xs font-bold tracking-tight">
+                        {quota.plan || "Standard Plan"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 3 Metered Rows */}
+                  <div className="space-y-4">
+                    {/* Row 1: Cloud PDF Storage */}
+                    <div className="p-3.5 rounded-xl bg-surface-elevated/70 border border-border-subtle space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-surface flex items-center justify-center text-text-secondary border border-border-subtle shrink-0">
+                            <HardDrive size={15} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-text-primary">
+                              Cloud PDF Storage
+                            </p>
+                            <p className="text-[10px] text-text-muted">
+                              Total size of uploaded and vectorized documents
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="font-mono text-xs font-bold text-text-primary tabular-nums">
+                            {storageUsedMB} MB / {storageLimitMB} MB
+                          </p>
+                          <p className="font-mono text-[10px] text-text-muted tabular-nums">
+                            {storagePercent}%
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="w-full h-2 rounded-full bg-surface border border-border-subtle/60 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-accent transition-all duration-500 ease-out"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, storagePercent))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Row 2: Monthly AI Tokens */}
+                    <div className="p-3.5 rounded-xl bg-surface-elevated/70 border border-border-subtle space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-surface flex items-center justify-center text-accent border border-border-subtle shrink-0">
+                            <Cpu size={15} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-text-primary">
+                              Monthly AI Tokens
+                            </p>
+                            <p className="text-[10px] text-text-muted">
+                              Context and generation tokens for built-in LLM
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="font-mono text-xs font-bold text-text-primary tabular-nums">
+                            {tokensUsed.toLocaleString()} / {tokensLimit.toLocaleString()} tokens
+                          </p>
+                          <p
+                            className={`font-mono text-[10px] tabular-nums ${
+                              tokenPercent >= 100
+                                ? "text-rose-500 font-bold"
+                                : tokenPercent >= 80
+                                ? "text-amber-500 font-bold"
+                                : "text-text-muted"
+                            }`}
+                          >
+                            {tokenPercent}%
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="w-full h-2 rounded-full bg-surface border border-border-subtle/60 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-500 ease-out ${
+                            tokenPercent >= 100
+                              ? "bg-rose-500"
+                              : tokenPercent >= 80
+                              ? "bg-amber-500"
+                              : "bg-accent"
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.max(0, tokenPercent))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Row 3: Uploaded Documents */}
+                    <div className="p-3.5 rounded-xl bg-surface-elevated/70 border border-border-subtle space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-surface flex items-center justify-center text-text-secondary border border-border-subtle shrink-0">
+                            <Database size={15} />
+                          </div>
+                          <div>
+                            <p className="text-xs font-bold text-text-primary">
+                              Uploaded Documents
+                            </p>
+                            <p className="text-[10px] text-text-muted">
+                              Simultaneous active PDFs in your vector vault
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="font-mono text-xs font-bold text-text-primary tabular-nums">
+                            {docsUsed} / {docsLimit} PDFs
+                          </p>
+                          <p className="font-mono text-[10px] text-text-muted tabular-nums">
+                            {docsPercent}%
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="w-full h-2 rounded-full bg-surface border border-border-subtle/60 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-accent transition-all duration-500 ease-out"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, docsPercent))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Helpful Unlimited Note */}
+                  <div className="p-3.5 rounded-xl bg-surface-elevated border border-border-subtle flex items-start gap-2.5">
+                    <Sparkles size={15} className="text-accent shrink-0 mt-0.5" />
+                    <p className="text-xs text-text-secondary leading-relaxed">
+                      Need unlimited tokens? Add your own Groq, OpenAI, or Gemini API key below to bypass monthly token limits.
+                    </p>
+                  </div>
+                </div>
+
                 {/* Header Banner */}
                 <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-1.5">
                   <div className="flex items-center justify-between gap-2">

@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { getUserQuotaStatus } from "../config/planLimits.js";
 
 const userSchema = new mongoose.Schema(
   {
@@ -130,10 +131,30 @@ const userSchema = new mongoose.Schema(
         default: "en",
       },
     },
+    plan: {
+      type: String,
+      enum: ["free", "pro", "enterprise"],
+      default: "free",
+    },
+    usage: {
+      tokensUsedThisMonth: {
+        type: Number,
+        default: 0,
+      },
+      billingCycleStart: {
+        type: Date,
+        default: Date.now,
+      },
+    },
   },
   { timestamps: true },
 );
 
+userSchema.methods.getQuotaStatus = function () {
+  return getUserQuotaStatus(this);
+};
+
 const User = mongoose.model("User", userSchema);
 
+export { getUserQuotaStatus };
 export default User;

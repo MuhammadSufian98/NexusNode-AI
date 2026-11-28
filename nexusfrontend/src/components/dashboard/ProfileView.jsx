@@ -354,7 +354,7 @@ export function ProfileView() {
 
   return (
     <div
-      className="w-full h-full min-h-0 flex flex-col bg-canvas select-none p-4 sm:p-6 lg:p-8 overflow-y-auto overscroll-contain custom-scrollbar"
+      className="w-full h-full min-h-0 flex flex-col bg-canvas select-none px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-6 overflow-y-auto overscroll-contain custom-scrollbar"
       data-lenis-prevent
     >
       <input
@@ -366,7 +366,7 @@ export function ProfileView() {
       />
 
       {/* SYMMETRICAL 2-COLUMN PROFILE WORKSPACE */}
-      <div className="max-w-5xl mx-auto w-full pb-14">
+      <div className="max-w-6xl mx-auto w-full">
         <div className="flex flex-col lg:flex-row gap-6 items-start">
           {/* ========================================================= */}
           {/* LEFT COLUMN: INTERACTIVE 3D NEXUSNODE ID CARD              */}

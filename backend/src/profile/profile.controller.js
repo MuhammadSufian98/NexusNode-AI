@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import User from "../auth/auth.model.js";
+import User, { getUserQuotaStatus } from "../auth/auth.model.js";
 import Document from "../rag/documents.model.js";
 import DocumentChunk from "../rag/documentChunks.model.js";
 import Conversation from "../models/conversation.model.js";
@@ -52,6 +52,7 @@ const publicUser = (user, stats = {}) => {
     bio: user.bio || "",
     roleTitle: user.roleTitle || "",
     organization: user.organization || "",
+    plan: user.plan || "free",
     ragPreferences: {
       domainRole: ragPrefs.domainRole || "student_researcher",
       responseStyle: ragPrefs.responseStyle || "detailed_academic",
@@ -105,7 +106,7 @@ export const getProfile = async (req, res) => {
     const startedAt = Date.now();
     const [user, documentCount, chunkCount, conversationCount] = await Promise.all([
       User.findById(req.user._id).select(
-        "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences",
+        "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences plan usage",
       ),
       Document.countDocuments({ userId: req.user._id }).catch(() => 0),
       DocumentChunk.countDocuments({ userId: req.user._id }).catch(() => 0),
@@ -120,12 +121,14 @@ export const getProfile = async (req, res) => {
       return res.status(401).json({ message: "Unauthorized" });
     }
 
+    const quota = await getUserQuotaStatus(user);
     const stats = { documentCount, chunkCount, conversationCount };
     const userPayload = publicUser(user, stats);
     const responsePayload = {
       ...userPayload,
       user: userPayload,
       stats,
+      quota,
     };
     const responseBytes = Buffer.byteLength(JSON.stringify(responsePayload), "utf8");
 
@@ -311,7 +314,7 @@ export const updateProfile = async (req, res) => {
 
     if (!Object.keys(updateDoc).length) {
       const current = await User.findById(req.user._id).select(
-        "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences",
+        "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences plan usage",
       );
       const userPayload = publicUser(current);
       return res.status(200).json({
@@ -329,7 +332,7 @@ export const updateProfile = async (req, res) => {
         returnDocument: "after",
       },
     ).select(
-      "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences",
+      "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences plan usage",
     );
 
     if (!updatedUser) {

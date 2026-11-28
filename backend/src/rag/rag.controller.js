@@ -6,6 +6,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 
 import Document from "./documents.model.js";
 import DocumentChunk from "./documentChunks.model.js";
+import User, { getUserQuotaStatus } from "../auth/auth.model.js";
 import cloudinary from "../utils/cloudinary.js";
 import { scoreAndSortChunks } from "../utils/vectorMath.js";
 import { logger } from "../utils/logger.js";
@@ -105,6 +106,33 @@ export const uploadAndProcessPDF = async (req, res) => {
     const workspaceId = (workspace_id && mongoose.Types.ObjectId.isValid(workspace_id))
       ? new mongoose.Types.ObjectId(workspace_id)
       : undefined;
+
+    // Quota Enforcement (Storage MB and Max Documents)
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+
+    const quota = await getUserQuotaStatus(user);
+    const incomingFileSize = req.file.size || req.file.buffer?.length || 0;
+
+    if (quota.documents.used >= quota.documents.limit) {
+      return res.status(403).json({
+        success: false,
+        error: "Document limit reached for your plan. Delete an old PDF or upgrade your plan.",
+        message: "Document limit reached for your plan. Delete an old PDF or upgrade your plan.",
+        quota,
+      });
+    }
+
+    if (quota.storage.usedBytes + incomingFileSize > quota.storage.limitBytes) {
+      return res.status(403).json({
+        success: false,
+        error: "Storage quota exceeded. Free up space in My Documents to upload this file.",
+        message: "Storage quota exceeded. Free up space in My Documents to upload this file.",
+        quota,
+      });
+    }
 
     // 1. Upload to Cloudinary first to get required fields for parent document
     let cloudinaryResult;
@@ -209,8 +237,10 @@ export const uploadAndProcessPDF = async (req, res) => {
         },
       }));
 
-      // Bulk-insert DocumentChunk records
-      await DocumentChunk.insertMany(docsToSave);
+      // Bulk-insert DocumentChunk records in batches of 150 with unordered writes
+      for (let i = 0; i < docsToSave.length; i += 150) {
+        await DocumentChunk.insertMany(docsToSave.slice(i, i + 150), { ordered: false });
+      }
 
       // Update document status and tiered metrics
       parentDoc.status = "ready";
@@ -415,7 +445,9 @@ export const expandVectorTier = async (req, res) => {
           pageNumber: desc.pageNumber,
         },
       }));
-      await DocumentChunk.insertMany(docsToSave);
+      for (let i = 0; i < docsToSave.length; i += 150) {
+        await DocumentChunk.insertMany(docsToSave.slice(i, i + 150), { ordered: false });
+      }
     }
 
     // 4. Update document metadata
@@ -730,3 +762,5 @@ ANSWER:
     res.status(500).json({ message: "Failed to execute search query" });
   }
 };
+
+export const uploadDocument = uploadAndProcessPDF;

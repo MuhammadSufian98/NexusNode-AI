@@ -206,7 +206,7 @@ export async function streamChatMessage({
             onCitation?.(verified);
             break;
           case "done":
-            onDone?.();
+            onDone?.(parsed);
             onComplete?.(accumulatedText, parsed);
             return accumulatedText;
           case "error":

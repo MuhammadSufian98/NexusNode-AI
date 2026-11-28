@@ -39,6 +39,8 @@ import {
   ProfileView,
 } from "@/components/dashboard";
 import ThemeToggle from "@/components/ThemeToggle";
+import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
+import { MobileRadialMenu } from "@/components/dashboard/MobileRadialMenu";
 
 export default function Dashboard() {
   const router = useRouter();
@@ -273,7 +275,7 @@ export default function Dashboard() {
             navigateToPage(key);
           }
         }}
-        onUploadClick={() => globalFileInputRef.current?.click()}
+        onLogout={handleSignOut}
       />
 
       {/* MAIN VIEWPORT CONTAINER */}
@@ -284,7 +286,7 @@ export default function Dashboard() {
         }}
         transition={smoothLayoutTransition}
         style={{ willChange: "padding-left" }}
-        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 p-2.5 pb-20 lg:pb-2.5 gap-2.5"
+        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 p-3 sm:p-4 pb-24 lg:pb-3 gap-3 sm:gap-4"
       >
         {/* ========================================================= */}
         {/* FLOATING PILL TOP BAR (LIQUID GLASS, 3 BALANCED ZONES)     */}
@@ -430,65 +432,15 @@ export default function Dashboard() {
                 />
               </button>
 
-              {/* Profile Dropdown Panel */}
-              <AnimatePresence>
-                {isUserMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 8, scale: 0.96 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute right-0 mt-2 w-60 rounded-2xl liquid-glass-card p-2 z-50 shadow-2xl flex flex-col gap-1"
-                  >
-                    <div className="px-3 py-2 rounded-xl bg-surface-elevated/70 border border-border-subtle mb-1">
-                      <p className="text-[10px] font-bold text-text-muted uppercase tracking-wider">
-                        Signed In As
-                      </p>
-                      <p className="text-xs font-bold text-text-primary truncate mt-0.5">
-                        {user?.email || "user@nexusnode.ai"}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigateToPage("profile");
-                        setIsUserMenuOpen(false);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-surface-elevated text-xs font-semibold text-text-secondary hover:text-text-primary transition-colors cursor-pointer text-left active:scale-[0.98]"
-                    >
-                      <User size={14} className="text-text-muted" />
-                      <span>Profile & Preferences</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigateToPage("settings");
-                        setIsUserMenuOpen(false);
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-surface-elevated text-xs font-semibold text-text-secondary hover:text-text-primary transition-colors cursor-pointer text-left active:scale-[0.98]"
-                    >
-                      <Settings size={14} className="text-text-muted" />
-                      <span>API & Settings</span>
-                    </button>
-
-                    <div className="h-px bg-border-subtle my-1" />
-
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        setIsUserMenuOpen(false);
-                        await handleSignOut();
-                      }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-rose-500/10 text-xs font-semibold text-rose-500 transition-colors cursor-pointer text-left active:scale-[0.98]"
-                    >
-                      <LogOut size={14} />
-                      <span>Log Out</span>
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              {/* Shared Profile & Settings Popover Menu */}
+              <ProfileAccountMenu
+                isOpen={isUserMenuOpen}
+                onClose={() => setIsUserMenuOpen(false)}
+                user={user}
+                onNavigate={navigateToPage}
+                onLogout={handleSignOut}
+                align="top-right"
+              />
             </div>
           </div>
         </header>
@@ -687,6 +639,11 @@ export default function Dashboard() {
           </motion.div>
         )}
       </AnimatePresence>
+      {/* Mobile Bottom-Left Radial Arc Navigation Fan Menu */}
+      <MobileRadialMenu
+        activeSection={activeSection}
+        onNavigate={navigateToPage}
+      />
     </div>
   );
 }

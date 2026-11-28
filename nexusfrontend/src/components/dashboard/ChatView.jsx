@@ -32,7 +32,7 @@ import {
   Plus,
   ArrowLeftRight,
 } from "lucide-react";
-import { useChatStore, useDocumentStore } from "@/store";
+import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
 import { extractRawText } from "@/utils/textSanitizers";
 import dynamic from "next/dynamic";
 
@@ -625,6 +625,29 @@ export function ChatView() {
   const createSession = useChatStore((state) => state.createSession);
   const loadSessionMessages = useChatStore((state) => state.loadSessionMessages);
   const conversations = useChatStore((state) => state.conversations) || [];
+  const pendingPrompt = useChatStore((state) => state.pendingPrompt);
+  const setPendingPrompt = useChatStore((state) => state.setPendingPrompt);
+
+  const quota = useAuth((state) => state.quota);
+  const setActiveSection = useUiStore((state) => state.setActiveSection);
+
+  const tokensUsed = quota?.tokens?.used ?? 42500;
+  const tokensLimit = quota?.tokens?.limit ?? 100000;
+  const tokenPercent =
+    quota?.tokens?.percent ??
+    Math.round((tokensUsed / (tokensLimit || 1)) * 100);
+  const isLimitReached = tokenPercent >= 100;
+  const isNearLimit = tokenPercent >= 80 && tokenPercent < 100;
+
+  const formatCompact = useCallback((num) => {
+    if (num === null || num === undefined) return "0";
+    return new Intl.NumberFormat("en-US", {
+      notation: "compact",
+      maximumFractionDigits: 1,
+    })
+      .format(num)
+      .toLowerCase();
+  }, []);
 
   const [inputValue, setInputValue] = useState("");
   const [mobileSubView, setMobileSubView] = useState("chat");
@@ -801,6 +824,21 @@ export function ChatView() {
       isMounted = false;
     };
   }, [selectedDocument, loadUserChatThreads]);
+
+  // Synchronize 1-Click Starter Prompts from Overview
+  useEffect(() => {
+    if (pendingPrompt) {
+      const promptToApply = pendingPrompt;
+      setPendingPrompt(null);
+      const timer = setTimeout(() => {
+        setInputValue(promptToApply);
+        if (textareaRef.current) {
+          textareaRef.current.focus();
+        }
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [pendingPrompt, setPendingPrompt]);
 
   const handleSend = useCallback(() => {
     if (
@@ -1393,7 +1431,7 @@ export function ChatView() {
               </div>
 
               {/* Composer Footer */}
-              <div className="flex items-center justify-between font-mono text-[9px] text-text-muted px-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] text-text-muted px-2">
                 <div className="flex items-center gap-1">
                   <span>Press</span>
                   <kbd className="px-1 py-0.2 bg-surface border border-border-subtle rounded text-text-secondary">
@@ -1401,7 +1439,45 @@ export function ChatView() {
                   </kbd>
                   <span>to send</span>
                 </div>
-                <span>RAG Engine: 512-dim Grounded</span>
+
+                <div className="flex items-center gap-3">
+                  {/* Real-time Token Meter Pill */}
+                  {isLimitReached ? (
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection("settings")}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/25 text-rose-500 font-mono text-[11px] font-semibold hover:bg-rose-500/15 active:scale-[0.98] transition-all cursor-pointer"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                      <span>Limit reached — add a custom API key in Settings →</span>
+                    </button>
+                  ) : (
+                    <div
+                      className={`inline-flex items-center gap-2 px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums transition-colors ${
+                        isNearLimit
+                          ? "text-amber-500 bg-amber-500/10 border-amber-500/20"
+                          : "text-text-muted bg-surface/60 border-border-subtle"
+                      }`}
+                      title={`${tokensUsed.toLocaleString()} / ${tokensLimit.toLocaleString()} monthly AI tokens used (${tokenPercent}%)`}
+                    >
+                      <div className="w-8 h-1.5 rounded-full bg-border-subtle/80 overflow-hidden shrink-0">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${
+                            isNearLimit ? "bg-amber-500" : "bg-accent"
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.max(0, tokenPercent))}%`,
+                          }}
+                        />
+                      </div>
+                      <span>
+                        {formatCompact(tokensUsed)} / {formatCompact(tokensLimit)} tokens
+                      </span>
+                    </div>
+                  )}
+
+                  <span>RAG Engine: 512-dim Grounded</span>
+                </div>
               </div>
             </div>
           </div>

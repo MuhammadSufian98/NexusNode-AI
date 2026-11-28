@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { toast } from "react-hot-toast";
 import { chatApi } from "@/services/chatApi";
 import { useDocumentStore } from "./useDocumentStore";
+import { useAuth } from "./authStore";
 import {
   formatMessage,
   formatConversation,
@@ -20,6 +21,7 @@ export const useChatStore = create((set, get) => ({
   conversations: [], // Alias for conversationsList
   activeConversationId: null,
   conversationId: null, // Alias for activeConversationId
+  pendingPrompt: null,
   isProcessing: false,
   isStreaming: false,
   streamingMessageId: null,
@@ -32,6 +34,7 @@ export const useChatStore = create((set, get) => ({
   setStreamingMessageId: (streamingMessageId) => set({ streamingMessageId }),
   setActiveConversationId: (id) =>
     set({ activeConversationId: id, conversationId: id }),
+  setPendingPrompt: (pendingPrompt) => set({ pendingPrompt }),
 
   clearMessages: () => set({ messages: [] }),
 
@@ -189,7 +192,10 @@ export const useChatStore = create((set, get) => ({
             }));
           }
         },
-        onDone: () => {
+        onDone: (donePayload) => {
+          if (donePayload?.quota) {
+            useAuth.getState().updateQuota(donePayload.quota);
+          }
           set((state) => ({
             isStreaming: false,
             streamingMessageId: null,
@@ -200,8 +206,11 @@ export const useChatStore = create((set, get) => ({
             ),
           }));
         },
-        onComplete: (fullText) => {
+        onComplete: (fullText, metaPayload) => {
           accumulatedContent = fullText || accumulatedContent;
+          if (metaPayload?.quota) {
+            useAuth.getState().updateQuota(metaPayload.quota);
+          }
         },
       });
 
