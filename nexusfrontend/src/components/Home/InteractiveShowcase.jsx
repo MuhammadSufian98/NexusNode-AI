@@ -10,7 +10,6 @@ import {
   Mail,
   FileText,
   X,
-  Sparkles,
   Check,
   ShieldCheck,
   AlertTriangle,
@@ -46,7 +45,7 @@ export default function DocumentIntelligenceNarrative() {
 
   return (
     <section
-      id="architecture"
+      id="features"
       ref={containerRef}
       className="relative z-20 w-full bg-[var(--color-canvas)] py-20 sm:py-24 border-y border-[var(--color-border-subtle)] select-none overflow-hidden font-sans"
     >
@@ -54,7 +53,7 @@ export default function DocumentIntelligenceNarrative() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start pb-16 lg:pb-20">
           <div className="lg:col-span-7">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--color-border-subtle)] bg-[var(--color-surface)] mb-6 text-[var(--color-accent)] font-mono text-[11px] font-bold uppercase tracking-wider">
-              <Sparkles size={13} />
+              <FileText size={13} />
               <span>The Document Paradox</span>
             </div>
 
@@ -106,7 +105,7 @@ export default function DocumentIntelligenceNarrative() {
             <div className="flex items-center gap-2.5">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
               <span className="text-xs font-mono font-bold tracking-wider uppercase text-rose-500">
-                State 01 • Fragmented Human Search Architecture
+                State 01 • Fragmented Manual Search
               </span>
             </div>
             <div className="flex items-center gap-2 font-mono text-[10px] text-rose-500 bg-rose-500/10 border border-rose-500/20 px-3 py-1 rounded-full font-bold">
@@ -342,7 +341,7 @@ export default function DocumentIntelligenceNarrative() {
             <div className="flex items-center gap-2.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[var(--color-accent)] animate-pulse" />
               <span className="text-xs font-mono font-bold tracking-wider uppercase text-[var(--color-accent)]">
-                State 02 • Clean Vector Synthesis with NexusNode AI
+                State 02 • Grounded Vector Synthesis
               </span>
             </div>
             <div className="flex items-center gap-2 font-mono text-[10px] text-[var(--color-accent)] bg-[var(--color-accent-soft)] border border-[var(--color-accent)]/20 px-3 py-1 rounded-full font-bold">

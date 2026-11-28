@@ -8,6 +8,7 @@ import {
   Mail,
   ArrowUpRight,
 } from "lucide-react";
+import NexusLogo from "@/components/NexusLogo";
 
 const Github = (props) => (
   <svg
@@ -80,7 +81,7 @@ const FloatingFooter = () => {
   const footerGroups = [
     {
       title: "Platform",
-      links: ["Features", "Neural Engine", "Security", "Pricing"],
+      links: ["Features", "How It Works", "Security", "Pricing"],
     },
     {
       title: "Resources",
@@ -98,32 +99,22 @@ const FloatingFooter = () => {
         initial={{ opacity: 0, y: 20 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true }}
-        className="w-full p-8 sm:p-12 md:p-16 rounded-[2.5rem] border border-[var(--color-border-subtle)] bg-[var(--color-surface)]/90 backdrop-blur-2xl shadow-xl pointer-events-auto flex flex-col gap-14 overflow-hidden relative"
+        className="w-full p-8 sm:p-12 md:p-14 rounded-2xl border border-border-subtle bg-surface shadow-xs pointer-events-auto flex flex-col gap-12 overflow-hidden relative"
       >
-        <div className="absolute -top-24 -right-24 w-64 h-64 bg-[var(--color-accent)]/10 blur-[100px] rounded-full pointer-events-none" />
-
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8">
           {/* --- BRAND FOOTPRINT --- */}
           <div className="lg:col-span-5 flex flex-col gap-8">
             <div className="flex flex-col gap-6">
               <div className="flex items-center gap-3">
-                <div className="relative w-12 h-12 hover:rotate-15 transition-transform duration-500">
-                  <Image
-                    src="/favicon/logo.png"
-                    alt="NexusNode AI Logo"
-                    fill
-                    sizes="40px"
-                    className="object-contain"
-                    priority
-                  />
+                <div className="w-9 h-9 rounded-lg bg-surface border border-border-subtle flex items-center justify-center">
+                  <NexusLogo size={28} />
                 </div>
-                <span className="text-2xl font-black text-[var(--color-text-primary)] tracking-tighter">
-                  NexusNode<span className="text-[var(--color-accent)]">AI</span>
+                <span className="text-xl font-bold text-text-primary tracking-tight">
+                  NexusNode
                 </span>
               </div>
-              <p className="text-base text-[var(--color-text-secondary)] leading-relaxed max-w-sm">
-                Redefining document intelligence through high-performance neural
-                retrieval and context-aware AI architecture.
+              <p className="text-sm text-text-secondary leading-relaxed max-w-sm">
+                Fast, verifiable document intelligence. Ask questions across your documents and get answers backed by exact page citations.
               </p>
             </div>
 
@@ -181,24 +172,21 @@ const FloatingFooter = () => {
         </div>
 
         {/* --- BOTTOM BAR --- */}
-        <div className="pt-10 border-t border-[var(--color-border-subtle)] flex flex-col md:flex-row justify-between items-center gap-8">
+        <div className="pt-8 border-t border-border-subtle flex flex-col md:flex-row justify-between items-center gap-6">
           <div className="flex flex-col md:flex-row items-center gap-3 md:gap-6 text-center md:text-left">
-            <span className="text-[13px] text-[var(--color-text-muted)] font-bold uppercase tracking-wider">
-              © {currentYear} NexusNodeAI
+            <span className="text-[13px] text-text-muted font-medium">
+              © {currentYear} NexusNode
             </span>
-            <div className="hidden md:block w-1.5 h-1.5 rounded-full bg-[var(--color-border-subtle)]" />
-            <p className="text-[11px] text-[var(--color-text-muted)] font-medium uppercase tracking-widest">
+            <div className="hidden md:block w-1 h-1 rounded-full bg-border-subtle" />
+            <p className="text-[11px] text-text-muted font-medium">
               Sufian&apos;s Final Year Project • IUB
             </p>
           </div>
 
-          <div className="flex items-center gap-3 px-5 py-2.5 rounded-full bg-[var(--color-surface-elevated)] border border-[var(--color-border-subtle)] backdrop-blur-sm shadow-sm group hover:border-[var(--color-accent)]/40 transition-colors duration-500">
-            <div className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--color-accent)] opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--color-accent)]"></span>
-            </div>
-            <span className="text-[11px] font-black text-[var(--color-accent)] uppercase tracking-widest">
-              Neural Nodes Active
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-elevated border border-border-subtle">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+            <span className="text-[11px] font-medium text-text-secondary">
+              All Systems Operational
             </span>
           </div>
         </div>

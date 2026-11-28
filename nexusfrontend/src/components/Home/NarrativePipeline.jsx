@@ -8,9 +8,11 @@ import {
   Terminal as TerminalIcon,
   RefreshCw,
 } from "lucide-react";
+import { useAuth } from "@/store/authStore";
 
 export default function NarrativePipeline() {
   const router = useRouter();
+  const user = useAuth((state) => state.user);
   const containerRef = useRef(null);
 
   const { scrollYProgress } = useScroll({
@@ -48,11 +50,11 @@ export default function NarrativePipeline() {
 
   return (
     <section
-      id="pipeline-overview"
+      id="how-it-works"
       ref={containerRef}
       className="relative z-20 w-full py-20 sm:py-24 bg-[var(--color-canvas)] text-[var(--color-text-primary)] transition-colors duration-200 overflow-hidden font-sans"
     >
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 text-center mb-16 lg:mb-24">
+      <div id="pipeline-overview" className="max-w-4xl mx-auto px-4 sm:px-6 text-center mb-16 lg:mb-24">
         <h2 className="text-4xl sm:text-6xl font-medium tracking-tight text-[var(--color-text-primary)] leading-[1.08]">
           From Raw Scanned Chaos to <br />
           <span className="font-serif italic font-normal text-transparent bg-clip-text bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)]">
@@ -425,24 +427,23 @@ export default function NarrativePipeline() {
             </h2>
 
             <p className="text-sm sm:text-base text-[var(--color-text-secondary)] leading-relaxed">
-              Synthesize 100+ pages in under 3 seconds with mathematically
-              grounded recall.
+              Synthesize hundreds of pages in seconds with verified, page-accurate citations.
             </p>
 
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-4">
               <button
-                onClick={() => router.push("/dashboard")}
-                className="w-full sm:w-auto px-7 py-3 rounded-xl bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white hover:opacity-95 font-medium text-sm transition-all flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer shadow-md shadow-accent/20"
+                onClick={() => router.push(user ? "/dashboard?page=overview" : "/auth/register")}
+                className="w-full sm:w-auto px-7 py-3 rounded-xl bg-accent text-accent-fg hover:opacity-95 font-medium text-sm transition-all flex items-center justify-center gap-2 active:scale-[0.98] cursor-pointer shadow-xs"
               >
-                <span>Launch Workspace</span>
+                <span>{user ? "Dashboard" : "Get Started"}</span>
                 <ArrowUpRight size={16} />
               </button>
 
               <button
-                onClick={() => router.push("/auth/login")}
+                onClick={() => router.push(user ? "/dashboard?page=documents" : "/auth/login")}
                 className="w-full sm:w-auto px-7 py-3 rounded-xl text-[var(--color-text-primary)] border border-[var(--color-border-subtle)] hover:bg-[var(--color-surface-elevated)] font-medium text-sm transition-colors active:scale-[0.98] cursor-pointer"
               >
-                Explore Vaults
+                {user ? "Upload a PDF" : "Login"}
               </button>
             </div>
           </div>

@@ -30,12 +30,12 @@ export default function LayoutWrapper({ children }) {
 
         {/* 
           2. Main Content Container:
-          - pt-20 sm:pt-24 pushes the entire page down cleanly below the fixed header 
+          - pt-16 provides matching top spacer for the fixed floating navbar
           - isDashboard resets to pt-0 so custom sidebar/workspace layouts can use 100vh directly
         */}
         <main
           className={`grow relative w-full ${
-            !isDashboard ? "pt-20 sm:pt-24" : "pt-0"
+            !isDashboard ? "pt-16" : "pt-0"
           }`}
         >
           {children}

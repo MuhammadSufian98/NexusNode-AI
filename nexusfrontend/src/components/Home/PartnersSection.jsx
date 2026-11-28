@@ -7,9 +7,9 @@ import { motion, AnimatePresence } from "framer-motion";
 const LAYERS = [
   {
     id: 0,
-    title: "NexusNode Synthesis Studio",
-    desc: "Interactive workspace orchestrating multimodal document analysis, verified semantic search, and multi-turn active recall generation across complex syllabi and reading packets.",
-    plateLabel: "NexusNode Agent Studio",
+    title: "Grounded Synthesis Studio",
+    desc: "Interactive workspace orchestrating verified document analysis, semantic search, and multi-turn active recall generation across complex syllabi and reading packets.",
+    plateLabel: "Grounded Synthesis Studio",
     labelColor: "text-white/90",
     topBg: "bg-gradient-to-br from-[#363B42] to-[#202428]",
     frontWallBg: "bg-[#14171A]",
@@ -70,9 +70,9 @@ const LAYERS = [
   },
   {
     id: 1,
-    title: "NexusNode Decisioning",
-    desc: "Real-time cosine vector matching and Top-K citation validation ensuring 0% hallucination. Binds every synthetic explanation and card back to exact PDF coordinate offsets.",
-    plateLabel: "NexusNode Decisioning",
+    title: "Precision Verification Engine",
+    desc: "Real-time cosine vector matching and Top-K citation validation ensuring 100% factual accuracy. Binds every synthetic explanation back to exact PDF coordinate offsets.",
+    plateLabel: "Precision Verification Engine",
     labelColor: "text-white/95",
     topBg: "bg-gradient-to-br from-[#1A75FF] to-[#0055E6]",
     frontWallBg: "bg-[#003EA3]",
@@ -83,9 +83,9 @@ const LAYERS = [
   },
   {
     id: 2,
-    title: "Data & Context",
-    desc: "Unifies raw PDF textbooks, lecture audio transcripts, handwritten OCR scans, and syllabi into an in-memory 512-dimensional vector thought graph updated on every run.",
-    plateLabel: "Data & Context",
+    title: "Document Vault & Context",
+    desc: "Unifies raw PDF textbooks, lecture notes, and research syllabi into high-dimensional vector search passages updated on every document upload.",
+    plateLabel: "Document Vault & Context",
     labelColor: "text-slate-800",
     topBg: "bg-gradient-to-br from-[#FAF9F5] to-[#EBE7DC]",
     frontWallBg: "bg-[#C8C2B4]",
