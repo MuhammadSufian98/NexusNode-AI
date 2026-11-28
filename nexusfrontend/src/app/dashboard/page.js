@@ -15,15 +15,18 @@ import {
   CheckCircle2,
   Plus,
   Settings,
-  ShieldCheck,
   FileText,
+  Search,
+  MessageSquare,
+  Sparkles,
+  Command,
+  LayoutDashboard,
 } from "lucide-react";
 
 import { Toaster } from "react-hot-toast";
 import {
   useUiStore,
   useDocumentStore,
-  useOverviewStore,
   useAuth,
 } from "@/store";
 
@@ -35,11 +38,14 @@ import {
   SettingsView,
   ProfileView,
 } from "@/components/dashboard";
+import ThemeToggle from "@/components/ThemeToggle";
 
 export default function Dashboard() {
   const router = useRouter();
   const activeSection = useUiStore((state) => state.activeSection);
-  const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const activeTab = useUiStore((state) => state.activeTab);
+  const navigateToPage = useUiStore((state) => state.navigateToPage);
+  const syncFromUrl = useUiStore((state) => state.syncFromUrl);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const setSidebarOpen = useUiStore((state) => state.setSidebarOpen);
 
@@ -49,16 +55,28 @@ export default function Dashboard() {
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
   const handleFileUpload = useDocumentStore((state) => state.handleFileUpload);
 
-  const fetchOverviewData = useOverviewStore(
-    (state) => state.fetchOverviewData,
-  );
-
   const { user, logout, hydrateSession, isAuthenticated, authChecked } =
     useAuth();
   const [isDesktop, setIsDesktop] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
+
   const menuRef = useRef(null);
+  const notifRef = useRef(null);
   const globalFileInputRef = useRef(null);
+
+  // Synchronize URL search params (?page=...) on mount & browser back/forward navigation
+  useEffect(() => {
+    syncFromUrl();
+
+    const handlePopState = () => {
+      syncFromUrl();
+    };
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [syncFromUrl]);
 
   // Sync viewport for layout padding coordination
   useEffect(() => {
@@ -69,11 +87,31 @@ export default function Dashboard() {
     return () => mediaQuery.removeEventListener("change", syncViewport);
   }, []);
 
-  // Close dropdown on click outside
+  // Keyboard shortcut: Cmd+K / Ctrl+K for quick switcher, Esc to close
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsQuickSwitcherOpen((prev) => !prev);
+      }
+      if (e.key === "Escape") {
+        setIsQuickSwitcherOpen(false);
+        setIsNotificationsOpen(false);
+        setIsUserMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  // Close dropdowns on click outside
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
         setIsUserMenuOpen(false);
+      }
+      if (notifRef.current && !notifRef.current.contains(event.target)) {
+        setIsNotificationsOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -98,15 +136,55 @@ export default function Dashboard() {
     }
   }, [authChecked, isAuthenticated, router]);
 
+  // Self-explanatory, typo-free human-friendly titles
+  const sectionMeta = useMemo(() => {
+    switch (activeSection) {
+      case "overview":
+      case "dashboard":
+        return {
+          title: "Workspace Overview",
+          subtitle: "Live intelligence telemetry, documents, and grounding pipeline",
+        };
+      case "chat":
+        return {
+          title: "AI Chat",
+          subtitle: "Ask questions grounded in your uploaded PDFs",
+        };
+      case "documents":
+        return {
+          title: "My Documents",
+          subtitle: "Manage and view your indexed PDF library",
+        };
+      case "profile":
+        return {
+          title: "Profile & Preferences",
+          subtitle: "Manage your identity, profession, and security credentials",
+        };
+      case "settings":
+        return {
+          title: "API & Settings",
+          subtitle: "Search engine parameters, AI keys, and preferences",
+        };
+      case "dashboard":
+      case "overview":
+        return {
+          title: "Workspace Overview",
+          subtitle: "Quick summary of your documents, chats, and usage",
+        };
+      default:
+        return {
+          title: "AI Chat",
+          subtitle: "Ask questions grounded in your uploaded PDFs",
+        };
+    }
+  }, [activeSection]);
+
   const handleGlobalUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const res = await handleFileUpload(file);
+    await handleFileUpload(file);
     e.target.value = "";
-    if (res && typeof fetchOverviewData === "function") {
-      fetchOverviewData();
-    }
   };
 
   const handleSignOut = async () => {
@@ -114,50 +192,63 @@ export default function Dashboard() {
     router.push("/auth/login");
   };
 
-  // Clean, human-friendly titles
-  const sectionMeta = useMemo(() => {
-    switch (activeSection) {
-      case "dashboard":
-      case "overview":
-        return {
-          title: "Dashboard",
-          subtitle: "Welcome back to your workspace overview",
-        };
-      case "documents":
-        return {
-          title: "Documents",
-          subtitle: "Manage, view, and organize your uploaded files",
-        };
-      case "chat":
-        return {
-          title: "AI Chat",
-          subtitle: "Ask questions and research across your documents",
-        };
-      case "profile":
-        return {
-          title: "Profile",
-          subtitle: "Manage your personal account and preferences",
-        };
-      case "settings":
-        return {
-          title: "Settings",
-          subtitle: "API keys, storage controls, and system preferences",
-        };
-      default:
-        return {
-          title: "Workspace",
-          subtitle: "NexusNode Document Assistant",
-        };
-    }
-  }, [activeSection]);
+  // Loading skeleton while verifying session - prevents unauthenticated layout flash
+  if (!authChecked) {
+    return (
+      <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-accent-soft border border-accent/20 flex items-center justify-center text-accent animate-pulse">
+            <Loader2 size={20} className="animate-spin text-accent" />
+          </div>
+          <div className="flex flex-col items-center gap-0.5">
+            <p className="text-xs font-bold text-text-primary tracking-tight">
+              Verifying Session
+            </p>
+            <p className="text-[10px] font-mono text-text-muted">
+              NexusNode Security • Authenticating tokens
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (authChecked && !isAuthenticated) {
+    return null;
+  }
 
   return (
-    <div className="h-dvh w-screen bg-[#F8F9FA] flex font-sans text-slate-900 selection:bg-rose-100 overflow-hidden relative">
+    <div className="h-dvh w-screen bg-canvas flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
+      {/* ========================================================= */}
+      {/* AMBIENT SPATIAL BACKDROP MESH (GPU-FREE RADIAL GRADIENTS) */}
+      {/* ========================================================= */}
+      <div
+        className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none"
+        style={{
+          background: `
+            radial-gradient(circle at 15% 15%, color-mix(in srgb, var(--color-accent) 18%, transparent) 0%, transparent 48%),
+            radial-gradient(circle at 85% 80%, color-mix(in srgb, var(--color-accent-secondary) 15%, transparent) 0%, transparent 50%),
+            var(--color-canvas)
+          `,
+          transform: "translateZ(0)",
+        }}
+        aria-hidden="true"
+      >
+        {/* Subtle Hairline Dot Grid Matrix */}
+        <div
+          className="absolute inset-0 opacity-[0.04] pointer-events-none"
+          style={{
+            backgroundImage: "radial-gradient(currentColor 1px, transparent 1px)",
+            backgroundSize: "24px 24px",
+          }}
+        />
+      </div>
+
       <Toaster
         position="top-right"
         toastOptions={{
           className:
-            "text-xs font-semibold text-slate-800 bg-white border border-slate-200/90 shadow-none rounded-xl",
+            "text-xs font-semibold text-text-primary liquid-glass-card shadow-lg rounded-xl",
         }}
       />
 
@@ -175,75 +266,143 @@ export default function Dashboard() {
         activeSection={activeSection}
         sidebarOpen={sidebarOpen}
         setSidebarOpen={setSidebarOpen}
-        onNavigate={(key) => setActiveSection(key)}
+        onNavigate={(key) => {
+          if (key === "signout") {
+            handleSignOut();
+          } else {
+            navigateToPage(key);
+          }
+        }}
+        onUploadClick={() => globalFileInputRef.current?.click()}
       />
 
       {/* MAIN VIEWPORT CONTAINER */}
       <motion.main
         initial={false}
         animate={{
-          paddingLeft: isDesktop ? (sidebarOpen ? 284 : 96) : 0,
+          paddingLeft: isDesktop ? (sidebarOpen ? 276 : 88) : 0,
         }}
         transition={smoothLayoutTransition}
         style={{ willChange: "padding-left" }}
-        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 p-2.5 sm:p-3.5 lg:p-4 pb-20 lg:pb-4"
+        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 p-2.5 pb-20 lg:pb-2.5 gap-2.5"
       >
         {/* ========================================================= */}
-        {/* CLEAN TOP HEADER (NO SEARCH BAR, HUMAN TITLES)            */}
+        {/* FLOATING PILL TOP BAR (LIQUID GLASS, 3 BALANCED ZONES)     */}
         {/* ========================================================= */}
-        <header className="h-16 bg-[#F8F9FA] border border-slate-200/70 rounded-2xl md:rounded-3xl flex items-center justify-between px-4 sm:px-6 mb-3 shrink-0 shadow-none">
-          {/* Left: Section Title & Toggle */}
-          <div className="flex items-center gap-3">
+        <header className="h-14 liquid-glass-pill rounded-full flex items-center justify-between px-3 sm:px-4 shrink-0 shadow-lg relative z-30">
+          {/* ZONE 1 (LEFT): Mobile Menu & Section Title */}
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="hidden lg:flex p-2 bg-white hover:bg-slate-100 border border-slate-200/80 rounded-xl text-slate-600 hover:text-slate-900 transition-colors cursor-pointer active:scale-[0.98]"
-              title="Toggle sidebar"
+              className="lg:hidden p-2 rounded-full liquid-glass-button text-text-secondary hover:text-text-primary transition-colors cursor-pointer active:scale-95 shrink-0"
+              title="Open Navigation"
+              aria-label="Open Navigation"
             >
-              {sidebarOpen ? <X size={15} /> : <Menu size={15} />}
+              <Menu size={16} />
             </button>
 
-            <div className="flex flex-col justify-center">
-              <h1 className="text-base sm:text-lg font-black tracking-tight text-slate-900 leading-tight">
+            <div className="flex flex-col justify-center min-w-0">
+              <h1 className="text-sm sm:text-base font-black tracking-tight text-text-primary leading-tight truncate">
                 {sectionMeta.title}
               </h1>
-              <p className="text-[11px] font-medium text-slate-400 hidden sm:block">
+              <p className="text-[11px] font-normal text-text-muted hidden md:block truncate">
                 {sectionMeta.subtitle}
               </p>
             </div>
           </div>
 
-          {/* Right: Quick Action & User Profile */}
-          <div className="flex items-center gap-2.5 sm:gap-3">
-            {/* Quick Upload Button */}
+          {/* ZONE 2 (CENTER DESKTOP): Interactive Quick-Jump Pill Button */}
+          <div className="hidden lg:flex items-center justify-center flex-1 max-w-md mx-4">
+            <button
+              type="button"
+              onClick={() => setIsQuickSwitcherOpen(true)}
+              className="w-full h-9 px-3.5 rounded-full liquid-glass-card hover:border-accent/40 flex items-center justify-between gap-2.5 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer shadow-xs group active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-2 truncate">
+                <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
+                <span className="truncate">Jump to section or upload a PDF...</span>
+              </div>
+              <kbd className="hidden xl:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-surface text-[10px] font-mono font-bold text-text-muted border border-border-subtle shadow-2xs">
+                ⌘K
+              </kbd>
+            </button>
+          </div>
+
+          {/* ZONE 3 (RIGHT): Upload PDF, Theme Toggle, Notifications, Profile Pill */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Primary Action: + Upload PDF */}
             <button
               type="button"
               onClick={() => globalFileInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3.5 py-2 bg-gradient-to-r from-rose-600 via-rose-500 to-orange-500 hover:opacity-95 text-white text-xs font-bold rounded-xl active:scale-[0.98] transition-transform duration-100 ease-out cursor-pointer shadow-none"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent text-accent-fg text-xs font-bold shadow-md hover:opacity-95 active:scale-[0.97] transition-all cursor-pointer"
+              aria-label="Upload PDF"
             >
-              <Plus size={14} />
-              <span className="hidden xs:inline">Upload Document</span>
-              <span className="xs:hidden">Upload</span>
+              <Plus size={14} strokeWidth={2.4} />
+              <span className="hidden sm:inline">Upload PDF</span>
             </button>
 
-            {/* Notification Bell */}
-            <button
-              type="button"
-              className="relative p-2 bg-white hover:bg-slate-100 border border-slate-200/80 text-slate-500 hover:text-slate-800 rounded-xl transition-colors cursor-pointer active:scale-[0.98]"
-              aria-label="View notifications"
-            >
-              <Bell size={15} />
-              <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-rose-500 rounded-full" />
-            </button>
+            {/* Theme & Color Preset Switcher */}
+            <ThemeToggle compact />
 
-            {/* User Profile Menu */}
+            {/* Notifications Bell Button & Popover */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
+                className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors cursor-pointer active:scale-95 relative"
+                aria-label="Notifications"
+                aria-expanded={isNotificationsOpen}
+              >
+                <Bell size={16} strokeWidth={2} />
+              </button>
+
+              <AnimatePresence>
+                {isNotificationsOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute right-0 mt-2 w-80 rounded-2xl liquid-glass-card p-4 shadow-2xl z-50 flex flex-col gap-3"
+                  >
+                    <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-text-primary">
+                          Notifications
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-soft text-accent">
+                        All caught up
+                      </span>
+                    </div>
+
+                    <div className="py-6 flex flex-col items-center justify-center text-center gap-2">
+                      <div className="w-11 h-11 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
+                        <Bell size={20} strokeWidth={1.8} />
+                      </div>
+                      <p className="text-xs font-bold text-text-primary mt-1">
+                        No new notifications
+                      </p>
+                      <p className="text-[11px] text-text-muted max-w-[210px] leading-relaxed">
+                        Document indexing alerts and system updates will appear here.
+                      </p>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* User Profile Pill */}
             <div className="relative" ref={menuRef}>
               <button
                 type="button"
                 onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="flex items-center gap-2 p-1 bg-white hover:bg-slate-100 border border-slate-200/80 rounded-xl transition-colors cursor-pointer active:scale-[0.98]"
+                className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full liquid-glass-button text-text-primary transition-all cursor-pointer active:scale-95"
+                aria-label="User Profile"
+                aria-expanded={isUserMenuOpen}
               >
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-rose-50 via-orange-50 to-amber-50 border border-rose-200/80 flex items-center justify-center text-rose-600 relative overflow-hidden shrink-0">
+                <div className="w-8 h-8 rounded-full bg-accent text-accent-fg flex items-center justify-center relative overflow-hidden shrink-0 shadow-xs">
                   {user?.avatarUrl || user?.avatar ? (
                     <Image
                       src={user.avatarUrl || user.avatar}
@@ -256,20 +415,16 @@ export default function Dashboard() {
                   ) : (
                     <User size={15} />
                   )}
+                  <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 border border-surface" />
                 </div>
 
-                <div className="hidden sm:flex flex-col text-left pr-1.5">
-                  <span className="text-xs font-bold text-slate-900 leading-tight max-w-[110px] truncate">
-                    {user?.name || user?.email?.split("@")[0] || "User"}
-                  </span>
-                  <span className="text-[10px] text-slate-400 leading-tight">
-                    Online
-                  </span>
-                </div>
+                <span className="hidden sm:inline text-xs font-bold max-w-[100px] truncate">
+                  {user?.name || user?.email?.split("@")[0] || "Account"}
+                </span>
 
                 <ChevronDown
                   size={12}
-                  className={`text-slate-400 transition-transform duration-200 ${
+                  className={`text-text-muted transition-transform duration-200 ${
                     isUserMenuOpen ? "rotate-180" : ""
                   }`}
                 />
@@ -279,17 +434,17 @@ export default function Dashboard() {
               <AnimatePresence>
                 {isUserMenuOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.97 }}
+                    initial={{ opacity: 0, y: 8, scale: 0.96 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.97 }}
-                    transition={{ duration: 0.15, ease: "easeOut" }}
-                    className="absolute right-0 mt-2 w-56 bg-white border border-slate-200/90 rounded-2xl p-1.5 z-50 shadow-none"
+                    exit={{ opacity: 0, y: 8, scale: 0.96 }}
+                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute right-0 mt-2 w-60 rounded-2xl liquid-glass-card p-2 z-50 shadow-2xl flex flex-col gap-1"
                   >
-                    <div className="px-3 py-2.5 mb-1 bg-slate-50 rounded-xl border border-slate-100">
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                    <div className="px-3 py-2 rounded-xl bg-surface-elevated/70 border border-border-subtle mb-1">
+                      <p className="text-[10px] font-bold text-text-muted uppercase tracking-wider">
                         Signed In As
                       </p>
-                      <p className="text-xs font-bold text-slate-900 truncate mt-0.5">
+                      <p className="text-xs font-bold text-text-primary truncate mt-0.5">
                         {user?.email || "user@nexusnode.ai"}
                       </p>
                     </div>
@@ -297,28 +452,28 @@ export default function Dashboard() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveSection("profile");
+                        navigateToPage("profile");
                         setIsUserMenuOpen(false);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer text-left"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-surface-elevated text-xs font-semibold text-text-secondary hover:text-text-primary transition-colors cursor-pointer text-left active:scale-[0.98]"
                     >
-                      <User size={14} className="text-slate-400" />
-                      <span>Account Profile</span>
+                      <User size={14} className="text-text-muted" />
+                      <span>Profile & Preferences</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveSection("settings");
+                        navigateToPage("settings");
                         setIsUserMenuOpen(false);
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer text-left"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-surface-elevated text-xs font-semibold text-text-secondary hover:text-text-primary transition-colors cursor-pointer text-left active:scale-[0.98]"
                     >
-                      <Settings size={14} className="text-slate-400" />
-                      <span>App Settings</span>
+                      <Settings size={14} className="text-text-muted" />
+                      <span>API & Settings</span>
                     </button>
 
-                    <div className="h-px bg-slate-100 my-1" />
+                    <div className="h-px bg-border-subtle my-1" />
 
                     <button
                       type="button"
@@ -326,7 +481,7 @@ export default function Dashboard() {
                         setIsUserMenuOpen(false);
                         await handleSignOut();
                       }}
-                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-rose-50 text-xs font-semibold text-rose-600 transition-colors cursor-pointer text-left"
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-rose-500/10 text-xs font-semibold text-rose-500 transition-colors cursor-pointer text-left active:scale-[0.98]"
                     >
                       <LogOut size={14} />
                       <span>Log Out</span>
@@ -339,30 +494,135 @@ export default function Dashboard() {
         </header>
 
         {/* ========================================================= */}
+        {/* QUICK SWITCHER MODAL (CMD+K / SEARCH)                     */}
+        {/* ========================================================= */}
+        <AnimatePresence>
+          {isQuickSwitcherOpen && (
+            <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40 backdrop-blur-sm">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: -10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.96, y: -10 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full max-w-lg rounded-3xl liquid-glass-stage p-3 shadow-2xl overflow-hidden flex flex-col gap-2"
+              >
+                <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
+                  <div className="flex items-center gap-2 text-text-muted">
+                    <Search size={16} />
+                    <span className="text-xs font-medium text-text-secondary">
+                      Quick Switcher
+                    </span>
+                  </div>
+                  <kbd className="px-2 py-0.5 rounded-md bg-surface text-[10px] font-mono text-text-muted border border-border-subtle">
+                    ESC
+                  </kbd>
+                </div>
+
+                <div className="flex flex-col gap-1 py-1">
+                  {[
+                    { key: "overview", icon: LayoutDashboard, label: "Workspace Overview", desc: "Live intelligence telemetry and workspace activity" },
+                    { key: "chat", icon: MessageSquare, label: "AI Chat", desc: "Ask questions grounded in your PDFs" },
+                    { key: "documents", icon: FileText, label: "My Documents", desc: "View and manage indexed PDF library" },
+                    { key: "profile", icon: User, label: "Profile & Preferences", desc: "Identity, profession, and security credentials" },
+                    { key: "settings", icon: Settings, label: "API & Settings", desc: "Search engine models and API keys" },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          navigateToPage(item.key);
+                          setIsQuickSwitcherOpen(false);
+                        }}
+                        className="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-surface-elevated text-left transition-colors cursor-pointer active:scale-[0.99] group"
+                      >
+                        <div className="w-9 h-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
+                          <Icon size={18} />
+                        </div>
+                        <div className="flex flex-col flex-1 truncate">
+                          <span className="text-xs font-bold text-text-primary group-hover:text-accent transition-colors">
+                            {item.label}
+                          </span>
+                          <span className="text-[11px] text-text-muted truncate">
+                            {item.desc}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  <div className="h-px bg-border-subtle my-1" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsQuickSwitcherOpen(false);
+                      globalFileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-3 p-3 rounded-2xl bg-accent-soft hover:bg-accent/15 text-left transition-colors cursor-pointer active:scale-[0.99] text-accent font-semibold"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-accent text-accent-fg flex items-center justify-center shrink-0">
+                      <Plus size={18} strokeWidth={2.4} />
+                    </div>
+                    <div className="flex flex-col flex-1">
+                      <span className="text-xs font-bold">
+                        Upload New PDF
+                      </span>
+                      <span className="text-[11px] text-text-muted">
+                        Index research papers or textbooks up to 50 MB
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* ========================================================= */}
         {/* MAIN VIEWPORT STAGE CANVAS                                */}
         {/* ========================================================= */}
-        <section className="flex-1 min-h-0 w-full rounded-2xl md:rounded-3xl border border-slate-200/70 bg-[#F8F9FA] overflow-hidden relative flex flex-col shadow-none">
+        <section
+          className={`flex-1 min-h-0 w-full relative flex flex-col ${
+            activeSection === "chat"
+              ? "bg-transparent border-0 rounded-none shadow-none overflow-hidden"
+              : "rounded-[26px] liquid-glass-stage overflow-hidden shadow-xl"
+          }`}
+        >
+          {/* 1. PERSISTENT CHAT VIEW: Kept mounted in background so active SSE stream or PDF preview is preserved */}
           <div
-            className="flex-1 min-h-0 w-full overflow-y-auto overscroll-contain relative custom-scrollbar"
-            data-lenis-prevent
+            className={`h-full w-full ${
+              activeSection === "chat" ? "flex flex-col flex-1 min-h-0" : "hidden"
+            }`}
           >
-            <AnimatePresence mode="wait">
-              {(activeSection === "dashboard" ||
-                activeSection === "overview") && (
-                <OverviewView key="overview" />
-              )}
-              {activeSection === "documents" && (
-                <DocumentsView
-                  key="documents"
-                  isUploading={isUploading}
-                  uploadProgress={uploadProgress}
-                />
-              )}
-              {activeSection === "chat" && <ChatView key="chat" />}
-              {activeSection === "profile" && <ProfileView key="profile" />}
-              {activeSection === "settings" && <SettingsView key="settings" />}
-            </AnimatePresence>
+            <ChatView />
           </div>
+
+          {/* 2. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS) */}
+          {activeSection !== "chat" && (
+            <div
+              className="flex-1 min-h-0 w-full relative overflow-y-auto overscroll-contain custom-scrollbar"
+              style={{ willChange: "scroll-position" }}
+              data-lenis-prevent
+            >
+              <AnimatePresence mode="wait">
+                {activeSection === "documents" && (
+                  <DocumentsView
+                    key="documents"
+                    isUploading={isUploading}
+                    uploadProgress={uploadProgress}
+                  />
+                )}
+                {activeSection === "profile" && <ProfileView key="profile" />}
+                {activeSection === "settings" && <SettingsView key="settings" />}
+                {(activeSection === "dashboard" ||
+                  activeSection === "overview") && (
+                  <OverviewView key="overview" />
+                )}
+              </AnimatePresence>
+            </div>
+          )}
         </section>
       </motion.main>
 
@@ -376,26 +636,26 @@ export default function Dashboard() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 16, scale: 0.96 }}
             transition={{ duration: 0.18, ease: "easeOut" }}
-            className="fixed bottom-6 right-6 z-50 bg-white border border-slate-200/90 rounded-2xl p-4 w-80 shadow-none"
+            className="fixed bottom-6 right-6 z-50 liquid-glass-card rounded-2xl p-4 w-80 shadow-2xl"
           >
             <div className="flex items-center justify-between gap-3 mb-2.5">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200/80 flex items-center justify-center text-rose-600">
+                <div className="w-8 h-8 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center text-accent">
                   {uploadProgress === 100 ? (
                     <CheckCircle2 size={16} className="text-emerald-500" />
                   ) : (
-                    <Loader2 size={16} className="animate-spin text-rose-600" />
+                    <Loader2 size={16} className="animate-spin text-accent" />
                   )}
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-slate-900 leading-tight">
+                  <p className="text-xs font-bold text-text-primary leading-tight">
                     {uploadProgress === 100
                       ? "Document Ready"
                       : "Processing Document"}
                   </p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
+                  <p className="text-[10px] text-text-muted mt-0.5">
                     {uploadProgress < 100
-                      ? `Uploading and preparing (${uploadProgress}%)`
+                      ? `Uploading and indexing (${uploadProgress}%)`
                       : "Complete and ready for chat"}
                   </p>
                 </div>
@@ -404,7 +664,7 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setIsUploading(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors"
+                className="text-text-muted hover:text-text-primary p-1 rounded-lg hover:bg-surface-elevated transition-colors"
                 title="Dismiss"
               >
                 <X size={13} />
@@ -412,15 +672,15 @@ export default function Dashboard() {
             </div>
 
             {/* Progress Bar */}
-            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-surface-elevated rounded-full overflow-hidden">
               <motion.div
-                className="h-full bg-gradient-to-r from-rose-600 via-rose-500 to-orange-500 rounded-full"
+                className="h-full bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] rounded-full"
                 animate={{ width: `${uploadProgress}%` }}
                 transition={{ ease: "easeOut", duration: 0.2 }}
               />
             </div>
 
-            <div className="flex items-center justify-between mt-2 pt-1 font-mono text-[9px] text-slate-400">
+            <div className="flex items-center justify-between mt-2 pt-1 font-mono text-[9px] text-text-muted">
               <span>PDF Ingestion</span>
               <span>{uploadProgress}%</span>
             </div>

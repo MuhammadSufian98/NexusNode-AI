@@ -2,6 +2,7 @@ import express from "express";
 import { requireAuth } from "../auth/auth.controller.js";
 import {
   handleChatMessage,
+  handleChatStream,
   createConversation,
   getUserConversations,
   getConversationMessages,
@@ -11,37 +12,24 @@ import {
 
 const router = express.Router();
 
-// 1. Chat Message Dispatch (REST Endpoint)
+// 1. Streaming Chat Dispatch (Server-Sent Events)
+router.post("/stream", requireAuth, handleChatStream);
+
+// 2. Unary Chat Message Dispatch (REST Endpoints)
 router.post("/message", requireAuth, handleChatMessage);
 router.post("/messages", requireAuth, handleChatMessage);
 
-// 2. Create Conversation / Session (Plural, Singular & Session aliases)
+// 3. Conversation Management (Canonical REST)
 router.post("/conversations", requireAuth, createConversation);
-router.post("/conversation", requireAuth, createConversation);
-router.post("/sessions", requireAuth, createConversation);
-router.post("/session", requireAuth, createConversation);
-
-// 3. List Conversations / Sessions for User / Document
 router.get("/conversations", requireAuth, getUserConversations);
-router.get("/sessions", requireAuth, getUserConversations);
-
-// 4. Get Messages for a specific Conversation / Session
 router.get(
   "/conversations/:conversationId/messages",
   requireAuth,
   getConversationMessages,
 );
-router.get(
-  "/sessions/:sessionId/messages",
-  requireAuth,
-  getConversationMessages,
-);
-
-// 5. Delete Conversation / Session
 router.delete("/conversations/:id", requireAuth, deleteConversation);
-router.delete("/sessions/:id", requireAuth, deleteConversation);
 
-// 6. Edit Message
+// 4. Edit Message
 router.put("/message/:id", requireAuth, editChatMessage);
 router.put("/messages/:id", requireAuth, editChatMessage);
 

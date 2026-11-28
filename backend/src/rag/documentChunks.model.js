@@ -39,5 +39,9 @@ const documentChunkSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+documentChunkSchema.index({ userId: 1, documentId: 1 });
+documentChunkSchema.index({ documentId: 1 });
+documentChunkSchema.index({ text: "text" });
+
 const DocumentChunk = mongoose.model("DocumentChunk", documentChunkSchema);
 export default DocumentChunk;

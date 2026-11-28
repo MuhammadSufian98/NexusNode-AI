@@ -21,11 +21,15 @@ export const useChatStore = create((set, get) => ({
   activeConversationId: null,
   conversationId: null, // Alias for activeConversationId
   isProcessing: false,
+  isStreaming: false,
+  streamingMessageId: null,
   abortController: null,
 
   // Direct Setters
   setMessages: (messages) => set({ messages }),
   setIsProcessing: (isProcessing) => set({ isProcessing }),
+  setIsStreaming: (isStreaming) => set({ isStreaming }),
+  setStreamingMessageId: (streamingMessageId) => set({ streamingMessageId }),
   setActiveConversationId: (id) =>
     set({ activeConversationId: id, conversationId: id }),
 
@@ -44,18 +48,27 @@ export const useChatStore = create((set, get) => ({
       conversationsList: [],
       abortController: null,
       isProcessing: false,
+      isStreaming: false,
+      streamingMessageId: null,
     });
   },
 
-  // 1. Cancel in-flight generation
+  // 1. Cancel in-flight generation / Stop streaming
   cancelGeneration: () => {
     const controller = get().abortController;
     if (controller) {
       controller.abort();
-      set({ abortController: null, isProcessing: false });
+      set({
+        abortController: null,
+        isProcessing: false,
+        isStreaming: false,
+        streamingMessageId: null,
+      });
       toast.success("Generation stopped.");
     }
   },
+
+  stopStreaming: () => get().cancelGeneration(),
 
   // 2. Send Chat Message
   sendMessage: async (text, documentId = null) => {
@@ -101,12 +114,15 @@ export const useChatStore = create((set, get) => ({
       role: "assistant",
       content: "",
       citations: [],
+      isStreaming: true,
       createdAt: new Date().toISOString(),
     });
 
     set((state) => ({
       messages: [...state.messages, userMsg, assistantPlaceholder],
       isProcessing: true,
+      isStreaming: true,
+      streamingMessageId: assistantMsgId,
     }));
 
     const controller = new AbortController();
@@ -121,17 +137,13 @@ export const useChatStore = create((set, get) => ({
         conversationId: currentConvId,
         documentId: targetDocId,
         signal: controller.signal,
-        onToken: (_token, fullText) => {
-          accumulatedContent = fullText;
-          set((state) => ({
-            messages: state.messages.map((msg) =>
-              msg.id === assistantMsgId
-                ? { ...msg, content: fullText }
-                : msg
-            ),
-          }));
+        onMeta: (meta) => {
+          if (meta.conversationId && meta.conversationId !== currentConvId) {
+            currentConvId = meta.conversationId;
+            set({ activeConversationId: meta.conversationId, conversationId: meta.conversationId });
+          }
         },
-        onCitation: (citations) => {
+        onCitations: (citations) => {
           accumulatedCitations = citations.map((c) => ({
             documentId: c.documentId || targetDocId || "",
             fileName: c.fileName || c.documentName || "Document.pdf",
@@ -144,6 +156,46 @@ export const useChatStore = create((set, get) => ({
             messages: state.messages.map((msg) =>
               msg.id === assistantMsgId
                 ? { ...msg, citations: accumulatedCitations }
+                : msg
+            ),
+          }));
+        },
+        onToken: (_token, fullText) => {
+          accumulatedContent = fullText;
+          set((state) => ({
+            messages: state.messages.map((msg) =>
+              msg.id === assistantMsgId
+                ? { ...msg, content: fullText }
+                : msg
+            ),
+          }));
+        },
+        onCitationsVerified: (citations, verifiedMsgId) => {
+          if (citations && citations.length > 0) {
+            accumulatedCitations = citations.map((c) => ({
+              documentId: c.documentId || targetDocId || "",
+              fileName: c.fileName || c.documentName || "Document.pdf",
+              pageNumber: c.pageNumber || 1,
+              textSnippet: c.textSnippet || c.snippet || "",
+              snippet: c.snippet || c.textSnippet || "",
+              similarityScore: c.similarityScore || c.score || 0,
+            }));
+            set((state) => ({
+              messages: state.messages.map((msg) =>
+                msg.id === (verifiedMsgId || assistantMsgId)
+                  ? { ...msg, citations: accumulatedCitations }
+                  : msg
+              ),
+            }));
+          }
+        },
+        onDone: () => {
+          set((state) => ({
+            isStreaming: false,
+            streamingMessageId: null,
+            messages: state.messages.map((msg) =>
+              msg.id === assistantMsgId
+                ? { ...msg, isStreaming: false }
                 : msg
             ),
           }));
@@ -171,17 +223,22 @@ export const useChatStore = create((set, get) => ({
                   ...msg,
                   content: accumulatedContent || msg.content || "Insight retrieved.",
                   citations: accumulatedCitations.length > 0 ? accumulatedCitations : msg.citations,
+                  isStreaming: false,
                 }
               : msg
           ),
           conversationsList: updatedConversations,
           conversations: updatedConversations,
+          isStreaming: false,
+          streamingMessageId: null,
         };
       });
     } catch (error) {
       if (error.name === "CanceledError" || error.name === "AbortError") {
         set((state) => ({
           messages: state.messages.filter((m) => m.id !== assistantMsgId),
+          isStreaming: false,
+          streamingMessageId: null,
         }));
       } else {
         set((state) => ({
@@ -190,14 +247,17 @@ export const useChatStore = create((set, get) => ({
               ? {
                   ...msg,
                   content: `Error: ${error.userFriendlyMessage || error.message || "Request failed"}`,
+                  isStreaming: false,
                 }
               : msg
           ),
+          isStreaming: false,
+          streamingMessageId: null,
         }));
         toast.error(error.userFriendlyMessage || error.message || "Failed to send message");
       }
     } finally {
-      set({ isProcessing: false, abortController: null });
+      set({ isProcessing: false, isStreaming: false, streamingMessageId: null, abortController: null });
     }
   },
 

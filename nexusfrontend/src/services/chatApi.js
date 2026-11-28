@@ -12,21 +12,31 @@ import API_BASE_URL from "@/lib/apiBaseUrl";
  * @param {string} params.message - Prompt text
  * @param {string} [params.conversationId] - Active conversation ID
  * @param {string} [params.documentId] - Active document ID
+ * @param {string} [params.workspaceId] - Workspace identifier
  * @param {AbortSignal} [params.signal] - Abort controller signal
+ * @param {function} [params.onMeta] - Callback for metadata event: (meta)
+ * @param {function} [params.onCitations] - Callback for candidate citations: (citations)
  * @param {function} [params.onToken] - Callback for each streaming token: (token, fullText)
- * @param {function} [params.onCitation] - Callback for extracted citations: (citations)
+ * @param {function} [params.onCitationsVerified] - Callback for verified citations: (citations, assistantMessageId)
+ * @param {function} [params.onDone] - Callback when generation completes
  * @param {function} [params.onError] - Error callback
- * @param {function} [params.onComplete] - Completion callback: (fullText, metadata)
+ * @param {function} [params.onCitation] - Backward-compatible alias for onCitations
+ * @param {function} [params.onComplete] - Backward-compatible alias for onDone: (fullText, metadata)
  * @returns {Promise<string>} Accumulated response text
  */
 export async function streamChatMessage({
   message,
   conversationId,
   documentId,
-  signal,
+  workspaceId,
+  onMeta,
+  onCitations,
   onToken,
-  onCitation,
+  onCitationsVerified,
+  onDone,
   onError,
+  signal,
+  onCitation,
   onComplete,
 }) {
   const token =
@@ -37,13 +47,15 @@ export async function streamChatMessage({
       : null;
 
   const baseUrl = (API_BASE_URL || "http://localhost:5000").replace(/\/$/, "");
+  const targetDocId = documentId || workspaceId;
   const payload = {
     message,
     prompt: message,
     conversationId,
     sessionId: conversationId,
-    documentId,
-    workspace_id: documentId,
+    documentId: targetDocId,
+    workspace_id: targetDocId,
+    workspaceId: targetDocId,
   };
 
   try {
@@ -80,19 +92,26 @@ export async function streamChatMessage({
         fallbackData.citations ||
         [];
 
-      if (citations.length > 0 && onCitation) onCitation(citations);
+      if (citations.length > 0) {
+        onCitations?.(citations);
+        onCitation?.(citations);
+        onCitationsVerified?.(citations, fallbackData.assistantMessage?.id);
+      }
       if (onToken) onToken(answer, answer);
+      if (onDone) onDone();
       if (onComplete) onComplete(answer, fallbackData);
       return answer;
     }
 
     if (!response.ok) {
       const errorJson = await response.json().catch(() => ({}));
-      throw new Error(
+      const err = new Error(
         errorJson.message ||
         errorJson.error ||
         `Chat request failed with status ${response.status}`
       );
+      if (onError) onError(err);
+      throw err;
     }
 
     // If server returned plain JSON instead of event-stream
@@ -101,13 +120,18 @@ export async function streamChatMessage({
       const data = await response.json();
       const answer = data.assistantMessage?.content || data.answer || data.content || "";
       const citations = data.assistantMessage?.citations || data.citations || [];
-      if (citations.length > 0 && onCitation) onCitation(citations);
+      if (citations.length > 0) {
+        onCitations?.(citations);
+        onCitation?.(citations);
+        onCitationsVerified?.(citations, data.assistantMessage?.id);
+      }
       if (onToken) onToken(answer, answer);
+      if (onDone) onDone();
       if (onComplete) onComplete(answer, data);
       return answer;
     }
 
-    // Process ReadableStream (SSE events)
+    // Process ReadableStream (SSE events) safely across chunk boundaries
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
     let accumulatedText = "";
@@ -118,54 +142,97 @@ export async function streamChatMessage({
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() || "";
+      const chunks = buffer.split("\n\n");
+      buffer = chunks.pop() || "";
 
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
+      for (const chunk of chunks) {
+        const lines = chunk.split("\n");
+        let eventName = null;
+        let dataPayload = "";
 
-        if (trimmed.startsWith("event: citations") || trimmed.startsWith("event: citation")) {
-          // Next line contains data
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith("event:")) {
+            eventName = trimmed.slice(6).trim();
+          } else if (trimmed.startsWith("data:")) {
+            const d = trimmed.slice(5).trim();
+            dataPayload = dataPayload ? dataPayload + "\n" + d : d;
+          }
+        }
+
+        if (!dataPayload) continue;
+
+        if (dataPayload === "[DONE]") {
+          onDone?.();
+          onComplete?.(accumulatedText);
+          return accumulatedText;
+        }
+
+        let parsed = null;
+        try {
+          parsed = JSON.parse(dataPayload);
+        } catch {
+          // Raw text token chunk
+          accumulatedText += dataPayload;
+          onToken?.(dataPayload, accumulatedText);
           continue;
         }
 
-        if (trimmed.startsWith("data: ")) {
-          const rawData = trimmed.slice(6).trim();
-          if (rawData === "[DONE]") {
-            if (onComplete) onComplete(accumulatedText);
+        const eventType =
+          eventName ||
+          parsed.type ||
+          (parsed.token !== undefined ? "token" : (parsed.citations ? "citations" : null));
+
+        switch (eventType) {
+          case "meta":
+            onMeta?.(parsed);
+            break;
+          case "citations":
+          case "citation":
+            const rawCits = parsed.citations || (Array.isArray(parsed) ? parsed : [parsed]);
+            onCitations?.(rawCits);
+            onCitation?.(rawCits);
+            break;
+          case "token":
+            const tokenChunk = parsed.token ?? parsed.content ?? parsed.text ?? "";
+            accumulatedText += tokenChunk;
+            onToken?.(tokenChunk, accumulatedText);
+            break;
+          case "citations_verified":
+            const verified = parsed.citations || [];
+            onCitationsVerified?.(verified, parsed.assistantMessageId);
+            onCitations?.(verified);
+            onCitation?.(verified);
+            break;
+          case "done":
+            onDone?.();
+            onComplete?.(accumulatedText, parsed);
             return accumulatedText;
-          }
-
-          try {
-            const parsed = JSON.parse(rawData);
-            if (parsed.token) {
-              accumulatedText += parsed.token;
-              if (onToken) onToken(parsed.token, accumulatedText);
-            } else if (parsed.content) {
-              accumulatedText += parsed.content;
-              if (onToken) onToken(parsed.content, accumulatedText);
-            } else if (parsed.text) {
-              accumulatedText += parsed.text;
-              if (onToken) onToken(parsed.text, accumulatedText);
+          case "error":
+            const streamErr = new Error(parsed.message || parsed.error || "Stream encountered an error");
+            onError?.(streamErr);
+            throw streamErr;
+          default:
+            if (parsed.token !== undefined || parsed.content !== undefined || parsed.text !== undefined) {
+              const textPiece = parsed.token ?? parsed.content ?? parsed.text ?? "";
+              accumulatedText += textPiece;
+              onToken?.(textPiece, accumulatedText);
+            } else if (parsed.citations) {
+              onCitations?.(parsed.citations);
+              onCitation?.(parsed.citations);
             }
-
-            if (parsed.citations && onCitation) {
-              onCitation(parsed.citations);
-            }
-          } catch {
-            // Raw text token chunk
-            accumulatedText += rawData;
-            if (onToken) onToken(rawData, accumulatedText);
-          }
+            break;
         }
       }
     }
 
+    onDone?.();
     if (onComplete) onComplete(accumulatedText);
     return accumulatedText;
   } catch (error) {
     if (error.name === "AbortError") {
+      onDone?.();
       return accumulatedText;
     }
     if (onError) onError(error);

@@ -87,10 +87,10 @@ const DocumentCard = React.memo(function DocumentCard({
           onOpenPdf(doc);
         }
       }}
-      className={`border rounded-2xl p-3.5 flex flex-col justify-between transition-colors group relative min-h-[178px] ${
+      className={`liquid-glass-card border rounded-2xl p-3.5 flex flex-col justify-between transition-colors group relative min-h-[178px] ${
         isFailed
-          ? "border-rose-200 bg-rose-50/20"
-          : "border-slate-200/70 bg-white/40 hover:bg-white hover:border-slate-300 cursor-pointer"
+          ? "border-rose-500/30 bg-rose-500/10"
+          : "border-border-subtle bg-surface hover:border-border-subtle hover:shadow-xs cursor-pointer"
       }`}
     >
       <div>
@@ -100,8 +100,8 @@ const DocumentCard = React.memo(function DocumentCard({
             <div
               className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${
                 isFailed
-                  ? "bg-rose-50 border-rose-200 text-rose-600"
-                  : "bg-slate-50 border-slate-200 text-slate-700 group-hover:text-rose-600 group-hover:border-rose-200 transition-colors"
+                  ? "bg-rose-500/20 border-rose-500/30 text-rose-500"
+                  : "bg-surface-elevated border-border-subtle text-text-primary group-hover:text-accent group-hover:border-accent/30 transition-colors"
               }`}
             >
               <FileText size={16} />
@@ -111,7 +111,7 @@ const DocumentCard = React.memo(function DocumentCard({
           {/* Status Badges */}
           <div>
             {isPartialTier && (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800">
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                 <span className="font-mono text-[9px] font-bold uppercase">
                   {doc.vectorTier} Indexed
@@ -119,7 +119,7 @@ const DocumentCard = React.memo(function DocumentCard({
               </div>
             )}
             {!isPartialTier && isReady && (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/60 text-emerald-700">
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-500">
                 <CheckCircle2 size={10} />
                 <span className="font-mono text-[9px] font-bold uppercase">
                   Ready
@@ -127,15 +127,15 @@ const DocumentCard = React.memo(function DocumentCard({
               </div>
             )}
             {isProcessing && (
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200/60 text-amber-700">
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                 <span className="font-mono text-[9px] font-bold uppercase">
-                  Chunking
+                  Processing Passages
                 </span>
               </div>
             )}
             {isFailed && (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700">
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500">
                 <AlertTriangle size={10} />
                 <span className="font-mono text-[9px] font-bold uppercase">
                   Error
@@ -147,14 +147,14 @@ const DocumentCard = React.memo(function DocumentCard({
 
         {/* Document Title */}
         <h3
-          className="font-bold text-xs text-slate-900 truncate leading-snug group-hover:text-rose-600 transition-colors"
+          className="font-bold text-xs text-text-primary truncate leading-snug group-hover:text-accent transition-colors"
           title={doc.name || doc.title}
         >
           {doc.name || doc.title || "Document.pdf"}
         </h3>
 
         {/* Specs / Metadata */}
-        <div className="flex items-center gap-2 mt-1.5 font-mono text-[9px] text-slate-400">
+        <div className="flex items-center gap-2 mt-1.5 font-mono text-[9px] text-text-muted">
           <div className="flex items-center gap-1">
             <FileCheck size={11} />
             <span>{doc.pages || doc.totalPageCount || 1} pgs</span>
@@ -168,15 +168,15 @@ const DocumentCard = React.memo(function DocumentCard({
 
         {/* Tier Expansion Strip for large PDFs */}
         {isPartialTier && (
-          <div className="mt-2.5 flex items-center justify-between gap-1.5 p-1.5 bg-slate-50/90 border border-slate-200/80 rounded-xl">
-            <div className="flex items-center gap-1 text-slate-500 font-mono text-[9px] font-semibold truncate">
+          <div className="mt-2.5 flex items-center justify-between gap-1.5 p-1.5 bg-surface-elevated border border-border-subtle rounded-xl">
+            <div className="flex items-center gap-1 text-text-muted font-mono text-[9px] font-semibold truncate">
               <span>{doc.indexedPageCount || 0}/{doc.totalPageCount || doc.pages || 1} pgs</span>
             </div>
             <button
               type="button"
               onClick={handleExpandTier}
               disabled={isExpanding}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[9px] font-mono font-bold bg-slate-900 hover:bg-slate-800 text-white disabled:opacity-50 cursor-pointer active:scale-95 transition-all shadow-xs shrink-0"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[9px] font-mono font-bold bg-surface hover:bg-surface-elevated text-text-primary border border-border-subtle disabled:opacity-50 cursor-pointer active:scale-95 transition-all shadow-xs shrink-0"
               title="Index next tier into vector memory"
             >
               {isExpanding ? (
@@ -187,7 +187,7 @@ const DocumentCard = React.memo(function DocumentCard({
               ) : (
                 <>
                   <Plus size={10} />
-                  <span>+ Index Tier</span>
+                  <span>+ Index More Pages</span>
                 </>
               )}
             </button>
@@ -196,8 +196,8 @@ const DocumentCard = React.memo(function DocumentCard({
       </div>
 
       {/* Bottom Action Footer */}
-      <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1 text-slate-400 font-mono text-[9px]">
+      <div className="mt-3 pt-2.5 border-t border-border-subtle flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 text-text-muted font-mono text-[9px]">
           <Calendar size={11} />
           <span>{formatDate(doc.uploadedAt)}</span>
         </div>
@@ -211,7 +211,7 @@ const DocumentCard = React.memo(function DocumentCard({
               onOpenPdf(doc);
             }}
             disabled={!isReady}
-            className="p-1 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-md transition-colors cursor-pointer disabled:opacity-30"
+            className="p-1 text-text-muted hover:text-text-primary hover:bg-surface-elevated rounded-md transition-colors cursor-pointer disabled:opacity-30 active:scale-95"
             title="Preview PDF"
           >
             <Eye size={13} />
@@ -225,7 +225,7 @@ const DocumentCard = React.memo(function DocumentCard({
               onSelectDoc(doc);
             }}
             disabled={!isReady}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors bg-surface-elevated text-text-primary hover:bg-surface border border-border-subtle disabled:opacity-40 disabled:pointer-events-none cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out"
           >
             <MessageSquare size={11} />
             <span>Chat</span>
@@ -237,7 +237,7 @@ const DocumentCard = React.memo(function DocumentCard({
               e.stopPropagation();
               onDeleteDoc(docId);
             }}
-            className="p-1 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors cursor-pointer active:scale-[0.98]"
+            className="p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft transition-colors cursor-pointer active:scale-[0.98]"
             title="Delete Document"
           >
             <Trash2 size={13} />
@@ -273,21 +273,43 @@ export function DocumentsView() {
   const [dragCounter, setDragCounter] = useState(0);
   const fileInputRef = useRef(null);
 
+  const verifyPdfMagicBytes = async (file) => {
+    try {
+      const slice = file.slice(0, 5);
+      const buffer = await slice.arrayBuffer();
+      const header = new TextDecoder("ascii").decode(buffer);
+      return header.startsWith("%PDF-");
+    } catch {
+      return false;
+    }
+  };
+
   const validateAndProcessFile = useCallback(
-    (file) => {
+    async (file) => {
       if (!file) return;
+
+      if (file.size === 0) {
+        toast.error(`"${file.name || "File"}" is empty (0 bytes) and cannot be ingested.`);
+        return;
+      }
 
       const isPdf =
         file.type === "application/pdf" ||
         file.name.toLowerCase().endsWith(".pdf");
 
       if (!isPdf) {
-        toast.error("Invalid file format. Please upload a PDF document.");
+        toast.error(`"${file.name}": Invalid file format. Please upload a PDF document.`);
         return;
       }
 
       if (file.size > MAX_PDF_BYTES) {
-        toast.error("File exceeds maximum allowed size (50MB).");
+        toast.error(`"${file.name}" exceeds maximum allowed size (50MB).`);
+        return;
+      }
+
+      const isValidMagic = await verifyPdfMagicBytes(file);
+      if (!isValidMagic) {
+        toast.error(`"${file.name}" is not a valid PDF document (corrupt or disguised header).`);
         return;
       }
 
@@ -296,10 +318,10 @@ export function DocumentsView() {
     [uploadDocAction]
   );
 
-  const handleFileInputChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      validateAndProcessFile(file);
+  const handleFileInputChange = async (e) => {
+    const files = Array.from(e.target.files || []);
+    for (const file of files) {
+      await validateAndProcessFile(file);
     }
     e.target.value = "";
   };
@@ -363,14 +385,17 @@ export function DocumentsView() {
     e.stopPropagation();
   };
 
-  const handleDrop = (e) => {
+  const handleDrop = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     setDragCounter(0);
     setIsDraggingOver(false);
 
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      validateAndProcessFile(e.dataTransfer.files[0]);
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length > 0) {
+      for (const file of files) {
+        await validateAndProcessFile(file);
+      }
     }
   };
 
@@ -386,28 +411,29 @@ export function DocumentsView() {
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         accept="application/pdf"
         className="hidden"
         onChange={handleFileInputChange}
       />
 
       {/* TOP HEADER CONTROLS */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 pb-3 border-b border-slate-200/60 mb-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 pb-3 border-b border-border-subtle mb-3">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-primary shrink-0">
             <Layers size={18} />
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
+              <h2 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
                 Document Library
               </h2>
-              <span className="font-mono text-[9px] font-bold uppercase text-slate-500 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded">
+              <span className="font-mono text-[9px] font-bold uppercase text-text-secondary bg-surface-elevated border border-border-subtle px-1.5 py-0.5 rounded">
                 {filteredDocs.length} Total
               </span>
             </div>
-            <p className="font-mono text-[10px] text-slate-400">
-              Grounded PDF vault for low-latency neural retrieval
+            <p className="font-mono text-[10px] text-text-muted">
+              Your uploaded PDFs ready for high-accuracy questions and instant answers
             </p>
           </div>
         </div>
@@ -416,7 +442,7 @@ export function DocumentsView() {
         <div className="flex items-center gap-2">
           <div className="relative flex-1 sm:w-64">
             <Search
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-text-muted"
               size={13}
             />
             <input
@@ -424,14 +450,14 @@ export function DocumentsView() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter by document name..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-slate-200/90 rounded-xl outline-none focus:border-rose-400 font-medium text-slate-800 placeholder:text-slate-400 shadow-2xs"
+              className="w-full pl-8 pr-3 py-1.5 text-xs bg-surface border border-border-subtle rounded-xl outline-none focus:border-accent font-medium text-text-primary placeholder:text-text-muted shadow-2xs"
             />
           </div>
 
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-rose-600 via-rose-500 to-orange-500 text-white rounded-xl text-xs font-bold shadow-xs active:scale-[0.98] transition-transform duration-100 ease-out cursor-pointer shrink-0"
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-xs font-bold shadow-xs active:scale-[0.98] transition-transform duration-100 ease-out cursor-pointer shrink-0"
           >
             <Plus size={14} />
             <span className="hidden sm:inline">Upload PDF</span>
@@ -455,15 +481,15 @@ export function DocumentsView() {
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="absolute inset-0 z-50 bg-rose-50/90 border-2 border-dashed border-rose-400 rounded-2xl flex flex-col items-center justify-center gap-2 backdrop-blur-2xs"
+              className="absolute inset-0 z-50 bg-surface/90 border-2 border-dashed border-citation-accent rounded-2xl flex flex-col items-center justify-center gap-2 backdrop-blur-xs"
             >
-              <div className="w-12 h-12 rounded-2xl bg-white shadow-md flex items-center justify-center text-rose-600">
+              <div className="w-12 h-12 rounded-2xl bg-surface border border-border-subtle shadow-md flex items-center justify-center text-citation-accent">
                 <UploadCloud size={24} />
               </div>
-              <p className="text-sm font-bold text-slate-900">
+              <p className="text-sm font-bold text-text-primary">
                 Drop your PDF document here
               </p>
-              <p className="text-xs text-slate-500 font-medium">
+              <p className="text-xs text-text-muted font-medium">
                 Maximum file size: 50MB (PDF only)
               </p>
             </motion.div>
@@ -476,16 +502,16 @@ export function DocumentsView() {
           <motion.div
             variants={itemVariants}
             onClick={() => fileInputRef.current?.click()}
-            className="border border-dashed border-slate-300 hover:border-rose-400 bg-white/40 hover:bg-rose-50/20 rounded-2xl p-4 flex flex-col items-center justify-center text-center gap-2 cursor-pointer transition-colors min-h-[178px] group"
+            className="border border-dashed border-border-subtle hover:border-citation-accent bg-surface hover:bg-surface-elevated rounded-2xl p-4 flex flex-col items-center justify-center text-center gap-2 cursor-pointer transition-colors min-h-[178px] group"
           >
-            <div className="w-10 h-10 rounded-xl bg-slate-100 group-hover:bg-rose-100 text-slate-400 group-hover:text-rose-600 flex items-center justify-center transition-colors">
+            <div className="w-10 h-10 rounded-xl bg-surface-elevated group-hover:bg-citation-bg text-text-muted group-hover:text-citation-accent flex items-center justify-center transition-colors">
               <Plus size={20} />
             </div>
             <div>
-              <p className="text-xs font-bold text-slate-800 group-hover:text-rose-600 transition-colors">
-                Index New PDF
+              <p className="text-xs font-bold text-text-primary group-hover:text-accent transition-colors">
+                Upload New PDF
               </p>
-              <p className="text-[10px] text-slate-400 mt-0.5">
+              <p className="text-[10px] text-text-muted mt-0.5">
                 Drag and drop or click to browse
               </p>
             </div>

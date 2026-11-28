@@ -9,7 +9,7 @@ import DocumentChunk from "./documentChunks.model.js";
 import cloudinary from "../utils/cloudinary.js";
 import { scoreAndSortChunks } from "../utils/vectorMath.js";
 import { logger } from "../utils/logger.js";
-import { getLocalEmbedding } from "../utils/localEmbedding.js";
+import { getLocalEmbedding, getLocalEmbeddingsBatch } from "../utils/localEmbedding.js";
 import { renderPdfPageToJpeg } from "../utils/pdfPageRenderer.js";
 import { cleanExtractedText } from "../utils/textCleaner.js";
 
@@ -154,39 +154,27 @@ export const uploadAndProcessPDF = async (req, res) => {
       }
 
       const totalPages = parsedData.totalPages || 1;
-      let textToIndex = "";
-      let targetTier = "complete";
-      let indexedPages = totalPages;
-      let progress = 100;
-
-      // Tiered Incremental Vectorization: If PDF exceeds 50 pages, extract and index first 25%
-      if (totalPages > 50) {
-        targetTier = "25%";
-        indexedPages = Math.ceil(totalPages * 0.25);
-        progress = 25;
-        const initialSlice = parsedData.pages.filter((p) => p.pageNumber <= indexedPages);
-        textToIndex = initialSlice.map((p) => p.text).filter(Boolean).join("\n\n");
-      } else {
-        textToIndex = parsedData.fullText;
-      }
+      const textToIndex = parsedData.fullText;
+      const targetTier = "complete";
+      const indexedPages = totalPages;
+      const progress = 100;
 
       if (!textToIndex || textToIndex.trim().length === 0) {
         throw new Error("Failed to extract readable text from the document pages.");
       }
 
-      // Chunking: RecursiveCharacterTextSplitter with chunkSize: 1200, chunkOverlap: 200
+      // Chunking: RecursiveCharacterTextSplitter with chunkSize: 800, chunkOverlap: 120
       const splitter = new RecursiveCharacterTextSplitter({
-        chunkSize: 1200,
-        chunkOverlap: 200,
+        chunkSize: 800,
+        chunkOverlap: 120,
+        separators: ["\n\n", "\n", ". ", "? ", "! ", " ", ""],
       });
 
-      // Target pages to index based on tier
-      const targetPages = totalPages > 50
-        ? parsedData.pages.filter((p) => p.pageNumber <= indexedPages)
-        : parsedData.pages;
+      // Target all pages for 100% full-document indexing
+      const targetPages = parsedData.pages;
 
-      // Local vector generation with exact page number tracking and text cleaning
-      const docsToSave = [];
+      // 1. Extract and split all pages into chunk descriptors
+      const chunkDescriptors = [];
       for (const pageItem of targetPages) {
         const cleanedPageText = cleanExtractedText(pageItem.text);
         if (!cleanedPageText || !cleanedPageText.trim()) continue;
@@ -194,24 +182,32 @@ export const uploadAndProcessPDF = async (req, res) => {
         for (const chunkText of pageChunks) {
           const cleanedChunk = cleanExtractedText(chunkText);
           if (!cleanedChunk || !cleanedChunk.trim()) continue;
-          const embedding = await getLocalEmbedding(cleanedChunk);
-          docsToSave.push({
-            documentId: parentDoc._id,
-            userId: req.user._id,
-            workspace_id: workspaceId,
-            fileName: req.file.originalname,
+          chunkDescriptors.push({
+            pageNumber: pageItem.pageNumber || 1,
             text: cleanedChunk,
-            embedding: embedding,
-            metadata: {
-              pageNumber: pageItem.pageNumber || 1,
-            },
           });
         }
       }
 
-      if (docsToSave.length === 0) {
+      if (chunkDescriptors.length === 0) {
         throw new Error("No text chunks could be generated from the PDF text.");
       }
+
+      // 2. Batched ONNX vectorization yielding to event loop between mini-batches
+      const chunkTexts = chunkDescriptors.map((c) => c.text);
+      const embeddings = await getLocalEmbeddingsBatch(chunkTexts, 16);
+
+      const docsToSave = chunkDescriptors.map((desc, i) => ({
+        documentId: parentDoc._id,
+        userId: req.user._id,
+        workspace_id: workspaceId,
+        fileName: req.file.originalname,
+        text: desc.text,
+        embedding: embeddings[i],
+        metadata: {
+          pageNumber: desc.pageNumber,
+        },
+      }));
 
       // Bulk-insert DocumentChunk records
       await DocumentChunk.insertMany(docsToSave);
@@ -234,14 +230,24 @@ export const uploadAndProcessPDF = async (req, res) => {
     } catch (processingError) {
       logger.error("pdf_processing_failed", { error: processingError.message, documentId: parentDoc._id });
       
+      // Clean up orphaned Cloudinary raw asset on ingestion failure
+      if (parentDoc?.cloudinaryPublicId) {
+        try {
+          await cloudinary.uploader.destroy(parentDoc.cloudinaryPublicId, { resource_type: "raw" });
+        } catch (destroyErr) {
+          logger.error("cloudinary_cleanup_failed", { error: destroyErr.message });
+        }
+      }
+
       // Update document status to 'failed' and save errorMessage
       parentDoc.status = "failed";
       parentDoc.errorMessage = processingError.message;
       await parentDoc.save();
 
-      // Return HTTP 200 with the failed status object so client can handle warning state immediately
-      return res.status(200).json({
+      // Return HTTP 422 with the failed status object
+      return res.status(422).json({
         message: "Document processing failed.",
+        error: processingError.message,
         document: parentDoc,
       });
     }
@@ -374,11 +380,12 @@ export const expandVectorTier = async (req, res) => {
 
     // 3. Chunk and vectorize incremental slice with exact page numbers and text cleaning
     const splitter = new RecursiveCharacterTextSplitter({
-      chunkSize: 1200,
-      chunkOverlap: 200,
+      chunkSize: 800,
+      chunkOverlap: 120,
+      separators: ["\n\n", "\n", ". ", "? ", "! ", " ", ""],
     });
 
-    const docsToSave = [];
+    const chunkDescriptors = [];
     for (const pageItem of parsedData.pages) {
       const cleanedPageText = cleanExtractedText(pageItem.text);
       if (!cleanedPageText || !cleanedPageText.trim()) continue;
@@ -386,22 +393,28 @@ export const expandVectorTier = async (req, res) => {
       for (const chunkText of pageChunks) {
         const cleanedChunk = cleanExtractedText(chunkText);
         if (!cleanedChunk || !cleanedChunk.trim()) continue;
-        const embedding = await getLocalEmbedding(cleanedChunk);
-        docsToSave.push({
-          documentId: doc._id,
-          userId: req.user._id,
-          workspace_id: doc.workspace_id,
-          fileName: doc.fileName || doc.name,
+        chunkDescriptors.push({
+          pageNumber: pageItem.pageNumber || startPage,
           text: cleanedChunk,
-          embedding: embedding,
-          metadata: {
-            pageNumber: pageItem.pageNumber || startPage,
-          },
         });
       }
     }
 
-    if (docsToSave.length > 0) {
+    let docsToSave = [];
+    if (chunkDescriptors.length > 0) {
+      const chunkTexts = chunkDescriptors.map((c) => c.text);
+      const embeddings = await getLocalEmbeddingsBatch(chunkTexts, 16);
+      docsToSave = chunkDescriptors.map((desc, i) => ({
+        documentId: doc._id,
+        userId: req.user._id,
+        workspace_id: doc.workspace_id,
+        fileName: doc.fileName || doc.name,
+        text: desc.text,
+        embedding: embeddings[i],
+        metadata: {
+          pageNumber: desc.pageNumber,
+        },
+      }));
       await DocumentChunk.insertMany(docsToSave);
     }
 
@@ -456,21 +469,14 @@ export const deleteDocument = async (req, res) => {
   }
 };
 
+// In-memory cache for recent PDF buffers to make preview streaming and page-flipping instantaneous
+const bufferCache = new Map(); // key: docId, value: { buffer, timestamp }
+const CACHE_TTL = 1000 * 60 * 10; // 10 minutes
+
 export const streamDocumentPdf = async (req, res) => {
   try {
     const { id } = req.params;
     const userId = req.user?._id || req.user?.id;
-
-    // Explicit CORS headers to prevent browser "TypeError: Failed to fetch"
-    const origin = req.headers.origin || "http://localhost:3000";
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Range");
-
-    if (req.method === "OPTIONS") {
-      return res.status(200).end();
-    }
 
     if (!id) {
       return res.status(400).json({ message: "Document ID is required" });
@@ -491,69 +497,74 @@ export const streamDocumentPdf = async (req, res) => {
       return res.status(404).json({ message: "Document not found or unauthorized" });
     }
 
-    let publicId = document.cloudinaryPublicId || document.publicId;
+    let pdfBuffer = null;
+    const cacheKey = String(document._id || id);
+    const cached = bufferCache.get(cacheKey);
 
-    if (!publicId && document.pdfUrl) {
-      const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
-      if (match && match[1]) {
-        publicId = decodeURIComponent(match[1]);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+      pdfBuffer = cached.buffer;
+    } else {
+      let publicId = document.cloudinaryPublicId || document.publicId;
+
+      if (!publicId && document.pdfUrl) {
+        const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
+        if (match && match[1]) {
+          publicId = decodeURIComponent(match[1]);
+        }
       }
+
+      let downloadUrl = null;
+
+      if (publicId) {
+        downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
+          resource_type: "raw",
+          type: "upload",
+          attachment: false,
+          expires_at: Math.floor(Date.now() / 1000) + 7200,
+        });
+      } else if (document.pdfUrl) {
+        downloadUrl = document.pdfUrl;
+      }
+
+      if (!downloadUrl) {
+        return res.status(400).json({ message: "No asset URL found for document" });
+      }
+
+      // Fetch upstream asset from Cloudinary
+      const upstreamResponse = await fetch(downloadUrl, { redirect: "follow" });
+      if (!upstreamResponse.ok) {
+        console.error("[CLOUDINARY_FETCH_FAIL]:", upstreamResponse.status, upstreamResponse.statusText);
+        return res.status(upstreamResponse.status).json({ message: "Upstream storage fetch failed" });
+      }
+
+      const arrayBuffer = await upstreamResponse.arrayBuffer();
+      pdfBuffer = Buffer.from(arrayBuffer);
+
+      // Verify PDF Magic Bytes (%PDF)
+      if (pdfBuffer.slice(0, 4).toString() !== "%PDF") {
+        console.error("[INVALID_PDF]: First bytes:", pdfBuffer.slice(0, 50).toString());
+        return res.status(502).json({ message: "Storage provider did not return valid PDF data" });
+      }
+
+      bufferCache.set(cacheKey, { buffer: pdfBuffer, timestamp: Date.now() });
     }
 
-    let downloadUrl = null;
-
-    if (publicId) {
-      downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
-        resource_type: "raw",
-        type: "upload",
-        attachment: false,
-        expires_at: Math.floor(Date.now() / 1000) + 7200,
-      });
-    } else if (document.pdfUrl) {
-      downloadUrl = document.pdfUrl;
-    }
-
-    if (!downloadUrl) {
-      return res.status(400).json({ message: "No asset URL found for document" });
-    }
-
-    // Fetch upstream asset from Cloudinary
-    const upstreamResponse = await fetch(downloadUrl, { redirect: "follow" });
-    if (!upstreamResponse.ok) {
-      console.error("[CLOUDINARY_FETCH_FAIL]:", upstreamResponse.status, upstreamResponse.statusText);
-      return res.status(upstreamResponse.status).json({ message: "Upstream storage fetch failed" });
-    }
-
-    const arrayBuffer = await upstreamResponse.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-
-    // Verify PDF Magic Bytes (%PDF)
-    if (buffer.slice(0, 4).toString() !== "%PDF") {
-      console.error("[INVALID_PDF]: First bytes:", buffer.slice(0, 50).toString());
-      return res.status(502).json({ message: "Storage provider did not return valid PDF data" });
-    }
-
-    // Strict inline headers that satisfy browser CORS & disarm IDM
+    // Strict inline headers that satisfy browser CORS, React-PDF, and disarm IDM
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(document.name || document.fileName || "document.pdf")}"`);
-    res.setHeader("Content-Length", buffer.length);
-    res.setHeader("Cache-Control", "private, no-transform, max-age=3600");
+    res.setHeader("Content-Length", pdfBuffer.length);
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Cache-Control", "private, max-age=3600");
     res.setHeader("X-Content-Type-Options", "nosniff");
 
-    return res.status(200).end(buffer);
+    return res.status(200).end(pdfBuffer);
   } catch (error) {
     console.error("[STREAM_PDF_ERROR]:", error);
     if (!res.headersSent) {
-      res.setHeader("Access-Control-Allow-Origin", req.headers.origin || "http://localhost:3000");
-      res.setHeader("Access-Control-Allow-Credentials", "true");
       return res.status(500).json({ message: "Internal server error streaming document" });
     }
   }
 };
-
-// In-memory cache for recent PDF buffers to make page-flipping instantaneous
-const bufferCache = new Map(); // key: docId, value: { buffer, timestamp }
-const CACHE_TTL = 1000 * 60 * 10; // 10 minutes
 
 export const getDocumentPagePreview = async (req, res) => {
   try {
@@ -625,9 +636,6 @@ export const getDocumentPagePreview = async (req, res) => {
     const { imageBuffer, totalPages } = await renderPdfPageToJpeg(pdfBuffer, page, 2.0);
 
     // Stream JPEG directly
-    const origin = req.headers.origin || "http://localhost:3000";
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Expose-Headers", "X-Total-Pages");
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Content-Length", imageBuffer.length);
@@ -638,9 +646,6 @@ export const getDocumentPagePreview = async (req, res) => {
   } catch (error) {
     console.error("[NATIVE_PAGE_RENDER_ERROR]:", error);
     if (!res.headersSent) {
-      const origin = req.headers.origin || "http://localhost:3000";
-      res.setHeader("Access-Control-Allow-Origin", origin);
-      res.setHeader("Access-Control-Allow-Credentials", "true");
       return res.status(500).json({ message: "Failed to render document page" });
     }
   }

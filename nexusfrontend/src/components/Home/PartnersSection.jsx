@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 
 const LAYERS = [
@@ -100,20 +101,20 @@ export default function PartnersSection() {
   const activeIndex = hoveredIndex ?? 0;
 
   return (
-    <section id="security" className="relative z-10 w-full py-20 sm:py-28 lg:py-36 bg-[var(--color-canvas)] select-none border-b border-[var(--color-border)] overflow-hidden font-sans">
-      <div className="max-w-[1360px] mx-auto px-6 sm:px-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start pb-16 lg:pb-24 border-b border-slate-200/80">
+    <section id="security" className="relative z-10 w-full py-20 sm:py-24 bg-[var(--color-canvas)] select-none border-b border-[var(--color-border-subtle)] overflow-hidden font-sans">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start pb-16 lg:pb-20 border-b border-[var(--color-border-subtle)]">
           <div className="lg:col-span-7">
-            <h2 className="text-4xl sm:text-6xl lg:text-7xl font-medium tracking-tight text-slate-950 leading-[1.08]">
+            <h2 className="text-4xl sm:text-6xl lg:text-7xl font-medium tracking-tight text-[var(--color-text-primary)] leading-[1.08]">
               The intelligence stack, <br />
-              <span className="font-serif italic font-normal text-transparent bg-clip-text bg-gradient-to-r from-rose-600 via-orange-500 to-amber-500">
+              <span className="font-serif italic font-normal text-transparent bg-clip-text bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)]">
                 modernized.
               </span>
             </h2>
           </div>
 
           <div className="lg:col-span-5 lg:pt-3">
-            <p className="text-slate-600 font-normal leading-relaxed text-base sm:text-lg">
+            <p className="text-[var(--color-text-secondary)] font-normal leading-relaxed text-base sm:text-lg">
               NexusNode AI replaces fragmented manual workflows, integrates
               disparate document formats, and converts static reading into
               automated, 1:1 verified mastery artifacts.
@@ -218,15 +219,17 @@ export default function PartnersSection() {
                                   {tool.text}
                                 </span>
                               ) : (
-                                <img
+                                <Image
                                   src={tool.icon}
                                   alt={tool.name}
+                                  width={20}
+                                  height={20}
+                                  unoptimized
                                   className={`w-full h-full object-contain ${
                                     tool.isLightSvg
                                       ? "filter brightness-0 invert"
                                       : ""
                                   }`}
-                                  loading="lazy"
                                 />
                               )}
                             </div>
@@ -252,7 +255,7 @@ export default function PartnersSection() {
 
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6 sm:space-y-8 lg:pl-10">
             <div className="pb-1">
-              <p className="text-[11px] font-mono tracking-wider uppercase text-slate-400 font-bold">
+              <p className="text-[11px] font-mono tracking-wider uppercase text-[var(--color-text-muted)] font-bold">
                 ONE PLATFORM, THREE LAYERS — BUILT FOR THE AGENTIC LEARNER
               </p>
             </div>
@@ -271,12 +274,12 @@ export default function PartnersSection() {
                     <div className="flex items-center gap-3">
                       <span
                         className={`w-2.5 h-2.5 rounded-xs transition-colors duration-400 ease-out ${
-                          isActive ? "bg-slate-950" : "bg-slate-300"
+                          isActive ? "bg-[var(--color-accent)]" : "bg-[var(--color-border-subtle)]"
                         }`}
                       />
                       <h3
                         className={`text-lg sm:text-xl font-bold transition-colors duration-400 ease-out ${
-                          isActive ? "text-slate-950" : "text-slate-400"
+                          isActive ? "text-[var(--color-text-primary)]" : "text-[var(--color-text-muted)]"
                         }`}
                       >
                         {layer.title}
@@ -295,7 +298,7 @@ export default function PartnersSection() {
                               ease: [0.16, 1, 0.3, 1],
                             }}
                           >
-                            <p className="text-xs sm:text-sm text-slate-600 font-normal leading-relaxed pt-2.5 pb-1">
+                            <p className="text-xs sm:text-sm text-[var(--color-text-secondary)] font-normal leading-relaxed pt-2.5 pb-1">
                               {layer.desc}
                             </p>
                           </motion.div>

@@ -51,6 +51,11 @@ const messageSchema = new mongoose.Schema(
       ref: "Conversation",
       required: true,
     },
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      index: true,
+    },
     role: {
       type: String,
       enum: ["user", "assistant"],
@@ -71,6 +76,8 @@ const messageSchema = new mongoose.Schema(
   },
   { timestamps: { createdAt: true, updatedAt: false } },
 );
+
+messageSchema.index({ conversationId: 1, createdAt: 1 });
 
 const Message = mongoose.model("Message", messageSchema);
 export default Message;

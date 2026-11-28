@@ -8,7 +8,7 @@ import NarrativePipeline from "@/components/Home/NarrativePipeline";
 
 export default function HomePage() {
   return (
-    <div className="relative min-h-screen bg-[var(--color-canvas)] text-[var(--color-text-primary)] font-sans selection:bg-[var(--color-main)]/20 transition-colors duration-200">
+    <div className="relative min-h-screen bg-canvas text-text-primary font-sans selection:bg-accent-soft transition-colors duration-200">
       <HomeBackground />
       <div className="relative z-10 flex flex-col w-full overflow-hidden items-center">
         <HeroSection />

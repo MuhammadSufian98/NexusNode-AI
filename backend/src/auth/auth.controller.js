@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
@@ -57,12 +58,7 @@ const publicUser = (user) => ({
 });
 
 const sendVerificationCode = async (email, contextLabel = "VERIFY_EMAIL") => {
-  const otpCode = String(
-    Math.floor(
-      Math.random() * (SIX_DIGIT_CODE_MAX - SIX_DIGIT_CODE_MIN + 1) +
-        SIX_DIGIT_CODE_MIN,
-    ),
-  );
+  const otpCode = String(crypto.randomInt(SIX_DIGIT_CODE_MIN, SIX_DIGIT_CODE_MAX + 1));
 
   const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 

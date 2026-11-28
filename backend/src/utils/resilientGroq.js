@@ -219,3 +219,108 @@ export async function createResilientGroqCompletion(groqClient, params) {
   cleanError.status = lastError?.status || 500;
   throw cleanError;
 }
+
+/**
+ * Resilient streaming wrapper around groq.chat.completions.create
+ * Automatically catches model deprecation, terms requirements, or decommission issues
+ * and rotates smoothly through fallback cascades with stream: true.
+ */
+export async function createResilientGroqStream(groqClient, params) {
+  const maxTokens = Number(process.env.GROQ_MAX_TOKENS) || 1024;
+  const executionParams = {
+    ...params,
+    stream: true,
+    max_tokens: params.max_tokens || maxTokens,
+    temperature: params.temperature !== undefined ? params.temperature : 0.2,
+  };
+
+  const configuredCascade = getGroqModelCascade();
+
+  const candidates = Array.from(
+    new Set([
+      cachedWorkingModel,
+      params.model,
+      ...configuredCascade,
+    ].filter(Boolean))
+  );
+
+  let lastError = null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const candidateModel = candidates[i];
+    try {
+      const stream = await groqClient.chat.completions.create({
+        ...executionParams,
+        model: candidateModel,
+      });
+
+      if (cachedWorkingModel !== candidateModel) {
+        console.log(`[Groq Resilience Stream] Working model established: ${candidateModel}`);
+        cachedWorkingModel = candidateModel;
+      }
+
+      return stream;
+    } catch (error) {
+      lastError = error;
+      const errorMsg = error?.error?.message || error?.message || "";
+      const errorCode = error?.error?.code || error?.code || "";
+
+      const isModelIssue =
+        errorCode === "model_decommissioned" ||
+        errorCode === "model_terms_required" ||
+        errorCode === "model_not_found" ||
+        errorMsg.includes("decommissioned") ||
+        errorMsg.includes("does not exist") ||
+        errorMsg.includes("no longer supported") ||
+        errorMsg.includes("terms acceptance") ||
+        errorMsg.includes("do not have access") ||
+        error?.status === 400 ||
+        error?.status === 404;
+
+      if (isModelIssue) {
+        console.warn(
+          `[Groq Resilience Stream] Model '${candidateModel}' failed (${errorCode || "incompatible"}). Attempting fallback...`
+        );
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  console.warn("[Groq Resilience Stream] All static fallbacks failed. Querying Groq Live Catalog...");
+  const liveModels = await getLiveAvailableModels(groqClient);
+
+  for (let j = 0; j < liveModels.length; j++) {
+    const liveModel = liveModels[j];
+    if (candidates.includes(liveModel)) continue;
+
+    try {
+      const tokenLimit = liveModel.includes("qwen")
+        ? Math.min(executionParams.max_tokens, 1000)
+        : executionParams.max_tokens;
+
+      const stream = await groqClient.chat.completions.create({
+        ...executionParams,
+        max_tokens: tokenLimit,
+        model: liveModel,
+      });
+
+      console.log(`[Groq Resilience Stream] Working live model established: ${liveModel}`);
+      cachedWorkingModel = liveModel;
+      return stream;
+    } catch (liveErr) {
+      lastError = liveErr;
+      const errDetail = liveErr?.error?.message || liveErr?.message || "";
+      console.warn(`[Groq Resilience Stream] Live candidate '${liveModel}' failed (${errDetail}). Trying next...`);
+    }
+  }
+
+  const sanitizedMessage = (lastError?.error?.message || lastError?.message || "All fallback LLM models failed to stream.")
+    .replace(/gsk_[a-zA-Z0-9_-]+/g, "[REDACTED]")
+    .replace(/sk-[a-zA-Z0-9_-]+/g, "[REDACTED]");
+
+  const cleanError = new Error(sanitizedMessage);
+  cleanError.status = lastError?.status || 500;
+  throw cleanError;
+}

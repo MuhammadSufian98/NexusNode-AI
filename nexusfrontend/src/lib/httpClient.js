@@ -7,10 +7,10 @@ const API_URL = (
   "http://localhost:5000"
 ).replace(/\/$/, "");
 
-// 2. Base Axios instance with 30-second timeout
+// 2. Base Axios instance with 60-second timeout for cold-start RAG endpoints
 const httpClient = axios.create({
   baseURL: API_URL,
-  timeout: 30000,
+  timeout: 60000,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
@@ -39,6 +39,27 @@ httpClient.interceptors.request.use(
 httpClient.interceptors.response.use(
   (response) => response,
   (error) => {
+    // Global 401 Unauthorized handler
+    if (error.response?.status === 401 && typeof window !== "undefined") {
+      const reqUrl = error.config?.url || "";
+      // Exclude auth check/login/logout endpoints to avoid circular triggers
+      if (
+        !reqUrl.includes("/api/auth/login") &&
+        !reqUrl.includes("/api/auth/logout") &&
+        !reqUrl.includes("/api/auth/me")
+      ) {
+        try {
+          // Clear session markers and trigger clean state logout
+          localStorage.removeItem("token");
+          localStorage.removeItem("jwt");
+          localStorage.removeItem("authToken");
+          document.cookie = "nn_session=; Path=/; Max-Age=0; SameSite=Lax";
+        } catch {
+          // ignore localStorage access issues in private modes
+        }
+      }
+    }
+
     const customMessage =
       error.response?.data?.message ||
       error.response?.data?.error ||
@@ -77,7 +98,9 @@ export async function getRequest(url, params = {}, config = {}) {
     });
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to fetch data.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to fetch data.");
+    }
     throw error;
   }
 }
@@ -94,7 +117,9 @@ export async function postRequest(url, data = {}, config = {}) {
     const res = await httpClient.post(url, data, config);
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to send request.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to send request.");
+    }
     throw error;
   }
 }
@@ -111,7 +136,9 @@ export async function putRequest(url, data = {}, config = {}) {
     const res = await httpClient.put(url, data, config);
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to update resource.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to update resource.");
+    }
     throw error;
   }
 }
@@ -128,7 +155,9 @@ export async function patchRequest(url, data = {}, config = {}) {
     const res = await httpClient.patch(url, data, config);
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to patch resource.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to patch resource.");
+    }
     throw error;
   }
 }
@@ -144,7 +173,9 @@ export async function deleteRequest(url, config = {}) {
     const res = await httpClient.delete(url, config);
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to delete resource.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to delete resource.");
+    }
     throw error;
   }
 }
@@ -167,7 +198,9 @@ export async function uploadRequest(url, formData, config = {}) {
     });
     return res.data;
   } catch (error) {
-    error.message = extractErrorMessage(error, "Failed to upload data.");
+    if (!error.userFriendlyMessage) {
+      error.userFriendlyMessage = extractErrorMessage(error, "Failed to upload data.");
+    }
     throw error;
   }
 }

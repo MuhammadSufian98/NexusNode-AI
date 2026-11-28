@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       select: false,
+      alias: "password",
     },
     isVerified: {
       type: Boolean,
@@ -42,6 +43,62 @@ const userSchema = new mongoose.Schema(
       type: Number,
       default: 0,
       min: 0,
+    },
+    bio: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: "",
+    },
+    roleTitle: {
+      type: String,
+      trim: true,
+      maxlength: 80,
+      default: "",
+    },
+    organization: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      default: "",
+    },
+    ragPreferences: {
+      domainRole: {
+        type: String,
+        enum: [
+          "student_researcher",
+          "software_engineer",
+          "legal_compliance",
+          "financial_analyst",
+          "general",
+        ],
+        default: "student_researcher",
+      },
+      responseStyle: {
+        type: String,
+        enum: [
+          "concise_bullets",
+          "detailed_academic",
+          "executive_summary",
+          "step_by_step",
+        ],
+        default: "detailed_academic",
+      },
+      citationStrictness: {
+        type: String,
+        enum: ["strict", "analytical"],
+        default: "strict",
+      },
+      customInstructions: {
+        type: String,
+        trim: true,
+        maxlength: 400,
+        default: "",
+      },
+      piiRedactionEnabled: {
+        type: Boolean,
+        default: true,
+      },
     },
     customLlmConfig: {
       preferredProvider: {

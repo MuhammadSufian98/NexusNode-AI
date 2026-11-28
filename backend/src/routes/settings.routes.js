@@ -1,12 +1,12 @@
 import express from "express";
-import { requireAuth } from "../../auth/auth.controller.js";
+import { requireAuth } from "../auth/auth.controller.js";
 import {
   getSettingsConfig,
   updateNeuralKey,
   purgeChatHistory,
   reindexWorkspaceAssets,
   purgeAllVaultData,
-} from "../../controllers/settings.controller.js";
+} from "../controllers/settings.controller.js";
 
 const router = express.Router();
 

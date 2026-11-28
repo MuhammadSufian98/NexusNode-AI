@@ -25,29 +25,31 @@ import {
   Sliders,
   Terminal,
 } from "lucide-react";
-import { useSettingsStore, useOverviewStore, useDocumentStore } from "@/store";
+import { useSettingsStore, useDocumentStore } from "@/store";
+import { useThemeStore } from "@/store/themeStore";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 
 const TABS = [
   {
     id: "neural",
-    label: "Neural Engines",
-    tag: "LLM & BYOK",
+    label: "AI Models & Keys",
+    tag: "Custom AI Keys",
     icon: Cpu,
     description: "Provider routing & encrypted credentials",
   },
   {
     id: "vault",
-    label: "Vault Operations",
-    tag: "Storage & Indices",
+    label: "Storage & Maintenance",
+    tag: "Passages & History",
     icon: Database,
-    description: "Re-indexing & data lifecycle",
+    description: "Search indexing & data lifecycle",
   },
   {
     id: "general",
-    label: "Preferences",
-    tag: "System UX",
+    label: "Appearance & Language",
+    tag: "Theme & Mode",
     icon: Globe,
-    description: "Theme, typography & locale",
+    description: "Theme, presets & locale",
   },
 ];
 
@@ -83,9 +85,11 @@ export function SettingsView() {
   const setTheme = useSettingsStore((state) => state.setTheme);
   const setLanguage = useSettingsStore((state) => state.setLanguage);
 
-  const fetchOverviewData = useOverviewStore(
-    (state) => state.fetchOverviewData,
-  );
+  const currentMode = useThemeStore((state) => state.mode);
+  const setMode = useThemeStore((state) => state.setMode);
+  const currentPreset = useThemeStore((state) => state.preset);
+  const setPreset = useThemeStore((state) => state.setPreset);
+
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
 
   const [activeTab, setActiveTab] = useState("neural");
@@ -99,14 +103,11 @@ export function SettingsView() {
 
   const handleSaveKey = async () => {
     if (!apiKey.trim()) return;
-    const success = await saveNeuralKey({
+    await saveNeuralKey({
       provider: selectedProvider,
       apiKey: apiKey.trim(),
       useCustomKeys: true,
     });
-    if (success && typeof fetchOverviewData === "function") {
-      fetchOverviewData();
-    }
   };
 
   const handleWipeVault = async () => {
@@ -116,24 +117,17 @@ export function SettingsView() {
       setShowPurgePrompt(false);
       setConfirmPurgeText("");
       if (typeof fetchDocuments === "function") await fetchDocuments();
-      if (typeof fetchOverviewData === "function") await fetchOverviewData();
     }
   };
 
   const handleResetHistory = async () => {
     if (!window.confirm("Clear all active chat logs across all documents?"))
       return;
-    const success = await clearChatLogs();
-    if (success && typeof fetchOverviewData === "function") {
-      fetchOverviewData();
-    }
+    await clearChatLogs();
   };
 
   const handleReindex = async () => {
-    const success = await reindexAssets();
-    if (success && typeof fetchOverviewData === "function") {
-      fetchOverviewData();
-    }
+    await reindexAssets();
   };
 
   return (
@@ -141,17 +135,17 @@ export function SettingsView() {
       {/* ========================================================= */}
       {/* 1. LEFT NAVIGATION RAIL                                   */}
       {/* ========================================================= */}
-      <aside className="w-full lg:w-72 xl:w-80 flex flex-col bg-[#F9FAFB]/80 border-b lg:border-b-0 lg:border-r border-slate-200/80 shrink-0">
-        <div className="p-4 border-b border-slate-200/70">
+      <aside className="w-full lg:w-72 xl:w-80 flex flex-col bg-surface border-b lg:border-b-0 lg:border-r border-border-subtle shrink-0">
+        <div className="p-4 border-b border-border-subtle">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0">
+            <div className="w-8 h-8 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-primary shrink-0">
               <Sliders size={16} />
             </div>
             <div>
-              <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-text-primary">
                 System Control
               </h2>
-              <p className="font-mono text-[9px] text-slate-400">
+              <p className="font-mono text-[9px] text-text-muted">
                 NexusNode Core v2.4 • In-Memory
               </p>
             </div>
@@ -171,16 +165,16 @@ export function SettingsView() {
                 onClick={() => setActiveTab(tab.id)}
                 className={`relative w-full text-left p-3 rounded-xl border transition-colors cursor-pointer flex items-center justify-between group active:scale-[0.98] transition-transform duration-100 ease-out ${
                   isActive
-                    ? "bg-white border-slate-200 text-slate-900"
-                    : "bg-transparent border-transparent hover:bg-white/60 hover:border-slate-200/60 text-slate-600"
+                    ? "bg-surface-elevated border-border-subtle text-text-primary"
+                    : "bg-transparent border-transparent hover:bg-surface-elevated text-text-secondary"
                 }`}
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div
                     className={`w-8 h-8 rounded-lg flex items-center justify-center border shrink-0 transition-colors ${
                       isActive
-                        ? "bg-rose-50 border-rose-200 text-rose-600"
-                        : "bg-slate-50 border-slate-200 text-slate-500 group-hover:text-slate-800"
+                        ? "bg-citation-bg border-citation-border text-citation-accent"
+                        : "bg-surface-elevated border-border-subtle text-text-muted group-hover:text-text-primary"
                     }`}
                   >
                     <Icon size={15} />
@@ -189,7 +183,7 @@ export function SettingsView() {
                     <p className="text-xs font-bold truncate leading-tight">
                       {tab.label}
                     </p>
-                    <p className="font-mono text-[9px] text-slate-400 truncate mt-0.5">
+                    <p className="font-mono text-[9px] text-text-muted truncate mt-0.5">
                       {tab.tag}
                     </p>
                   </div>
@@ -199,8 +193,8 @@ export function SettingsView() {
                   size={13}
                   className={`hidden lg:block transition-transform shrink-0 ${
                     isActive
-                      ? "text-rose-600 translate-x-0.5"
-                      : "text-slate-300 group-hover:text-slate-500"
+                      ? "text-citation-accent translate-x-0.5"
+                      : "text-text-muted group-hover:text-text-secondary"
                   }`}
                 />
               </button>
@@ -209,19 +203,19 @@ export function SettingsView() {
         </nav>
 
         {/* Bottom Hardware Status Badge */}
-        <div className="hidden lg:block mt-auto p-4 border-t border-slate-200/70">
-          <div className="p-3 rounded-xl bg-white border border-slate-200/80 space-y-2">
+        <div className="hidden lg:block mt-auto p-4 border-t border-border-subtle">
+          <div className="p-3 rounded-xl bg-surface border border-border-subtle space-y-2">
             <div className="flex items-center justify-between">
-              <span className="font-mono text-[9px] font-bold text-slate-400 uppercase">
+              <span className="font-mono text-[9px] font-bold text-text-muted uppercase">
                 Encryption Engine
               </span>
-              <span className="font-mono text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.2 rounded">
+              <span className="font-mono text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.2 rounded">
                 AES-256-GCM
               </span>
             </div>
-            <div className="flex items-center justify-between text-slate-600">
+            <div className="flex items-center justify-between text-text-secondary">
               <span className="text-[11px] font-medium">Volatile Sandbox</span>
-              <span className="font-mono text-[10px] font-bold text-slate-800">
+              <span className="font-mono text-[10px] font-bold text-text-primary">
                 Isolated
               </span>
             </div>
@@ -251,32 +245,33 @@ export function SettingsView() {
                 className="space-y-5"
               >
                 {/* Header Banner */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 space-y-1.5">
+                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                      BYOK Orchestration
-                    </span>
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-text-muted">
+                        Custom AI Keys (Optional)
+                      </span>
+                      <InfoTooltip text="Use your own Groq, OpenAI, or Gemini API keys if you prefer, or rely on NexusNode's built-in intelligent defaults. Your keys are encrypted locally and never exposed." />
+                    </div>
+                    <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500">
                       <ShieldCheck size={11} />
                       <span className="font-mono text-[9px] font-bold uppercase">
-                        {useCustomKeys ? "Custom BYOK Active" : "Default Core"}
+                        {useCustomKeys ? "Custom Key Active" : "Default Built-In AI"}
                       </span>
                     </div>
                   </div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
-                    Language Model Routing & Credentials
+                  <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
+                    AI Provider & API Keys
                   </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed max-w-xl">
-                    Bring Your Own Key (BYOK) allows direct inference through
-                    your private accounts. Keys are encrypted with user-derived
-                    salts and decrypted in memory during queries.
+                  <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
+                    By default, NexusNode provides fast, high-quality answers out of the box. You can optionally add your private OpenAI or Gemini API keys below for direct account billing.
                   </p>
                 </div>
 
                 {/* Provider Choice Cards */}
                 <div className="space-y-2">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400 px-1">
-                    Select Inference Provider
+                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-muted px-1">
+                    Select AI Provider
                   </span>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -285,32 +280,32 @@ export function SettingsView() {
                       onClick={() => setSelectedProvider("openai")}
                       className={`p-4 rounded-2xl border-2 transition-colors cursor-pointer flex flex-col justify-between active:scale-[0.98] transition-transform duration-100 ease-out ${
                         selectedProvider === "openai"
-                          ? "bg-rose-50/20 border-rose-500"
-                          : "bg-white border-slate-200/80 hover:border-slate-300"
+                          ? "bg-accent-soft border-accent ring-1 ring-accent"
+                          : "bg-surface border-border-subtle hover:border-border-subtle"
                       }`}
                     >
                       <div className="flex items-start justify-between mb-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center font-bold text-xs text-slate-800">
+                          <div className="w-8 h-8 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center font-bold text-xs text-text-primary">
                             OA
                           </div>
                           <div>
-                            <p className="text-xs font-bold text-slate-900">
+                            <p className="text-xs font-bold text-text-primary">
                               OpenAI API
                             </p>
-                            <p className="font-mono text-[9px] text-slate-400">
+                            <p className="font-mono text-[9px] text-text-muted">
                               GPT-4o • GPT-4o-mini
                             </p>
                           </div>
                         </div>
 
                         {savedConfig.openai?.configured && (
-                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md">
                             <CheckCircle2 size={10} /> Saved
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                      <p className="text-[11px] text-text-secondary leading-relaxed">
                         High-reasoning synthesis for complex formulas, proofs,
                         and multi-step logic.
                       </p>
@@ -321,32 +316,32 @@ export function SettingsView() {
                       onClick={() => setSelectedProvider("gemini")}
                       className={`p-4 rounded-2xl border-2 transition-colors cursor-pointer flex flex-col justify-between active:scale-[0.98] transition-transform duration-100 ease-out ${
                         selectedProvider === "gemini"
-                          ? "bg-rose-50/20 border-rose-500"
-                          : "bg-white border-slate-200/80 hover:border-slate-300"
+                          ? "bg-accent-soft border-accent ring-1 ring-accent"
+                          : "bg-surface border-border-subtle hover:border-border-subtle"
                       }`}
                     >
                       <div className="flex items-start justify-between mb-3">
                         <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center font-bold text-xs text-slate-800">
+                          <div className="w-8 h-8 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center font-bold text-xs text-text-primary">
                             GM
                           </div>
                           <div>
-                            <p className="text-xs font-bold text-slate-900">
+                            <p className="text-xs font-bold text-text-primary">
                               Google Gemini
                             </p>
-                            <p className="font-mono text-[9px] text-slate-400">
+                            <p className="font-mono text-[9px] text-text-muted">
                               Gemini 1.5 Pro • Flash
                             </p>
                           </div>
                         </div>
 
                         {savedConfig.gemini?.configured && (
-                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md">
                             <CheckCircle2 size={10} /> Saved
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                      <p className="text-[11px] text-text-secondary leading-relaxed">
                         Extended token context windows with rapid multimodal
                         cross-examination.
                       </p>
@@ -355,23 +350,23 @@ export function SettingsView() {
                 </div>
 
                 {/* API Key Vault Input Form */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 space-y-3">
+                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-3">
                   <div>
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-slate-900">
+                      <label className="text-xs font-bold text-text-primary">
                         {selectedProvider === "openai"
                           ? "OpenAI"
                           : "Google Gemini"}{" "}
                         Secret Key
                       </label>
                       {savedConfig[selectedProvider]?.configured && (
-                        <span className="font-mono text-[10px] text-slate-400">
+                        <span className="font-mono text-[10px] text-text-muted">
                           Active: {savedConfig[selectedProvider]?.maskedKey}
                         </span>
                       )}
                     </div>
-                    <p className="font-mono text-[10px] text-slate-400 mt-0.5">
-                      Enter credentials to encrypt into the local hardware vault
+                    <p className="font-mono text-[10px] text-text-muted mt-0.5">
+                      Credentials are encrypted into your local hardware vault
                     </p>
                   </div>
 
@@ -379,7 +374,7 @@ export function SettingsView() {
                     <div className="relative flex-1">
                       <Key
                         size={13}
-                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
                       />
                       <input
                         type={showApiKey ? "text" : "password"}
@@ -390,12 +385,12 @@ export function SettingsView() {
                             ? "sk-proj-..."
                             : "AIzaSy..."
                         }
-                        className="w-full bg-slate-50/70 border border-slate-200 focus:border-rose-400 focus:bg-white rounded-xl py-2 pl-9 pr-10 text-xs font-mono text-slate-800 placeholder:text-slate-300 outline-none transition-all"
+                        className="w-full bg-surface-elevated border border-border-subtle focus:border-accent focus:bg-surface rounded-xl py-2 pl-9 pr-10 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none transition-all"
                       />
                       <button
                         type="button"
                         onClick={() => setShowApiKey(!showApiKey)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary p-0.5 cursor-pointer"
                         title={showApiKey ? "Hide Key" : "Show Key"}
                       >
                         {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
@@ -406,7 +401,7 @@ export function SettingsView() {
                       type="button"
                       onClick={handleSaveKey}
                       disabled={savingKey || !apiKey.trim()}
-                      className="flex items-center justify-center gap-1.5 px-4 py-2 bg-gradient-to-r from-rose-600 via-rose-500 to-orange-500 hover:opacity-95 text-white rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0"
+                      className="liquid-glass-button flex items-center justify-center gap-1.5 px-4 py-2 bg-accent text-accent-fg hover:opacity-95 rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0 shadow-sm"
                     >
                       {savingKey ? (
                         <>
@@ -438,32 +433,31 @@ export function SettingsView() {
                 className="space-y-4"
               >
                 {/* Header */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 space-y-1">
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
-                    Vault Maintenance & Index Synchronization
+                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-1">
+                  <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
+                    Storage & Search Index Maintenance
                   </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed max-w-xl">
-                    Maintain vector graphs, refresh local embeddings, or clear
-                    conversational records while preserving uploaded documents.
+                  <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
+                    Refresh search passages, re-index documents, or clear conversation history while preserving your files.
                   </p>
                 </div>
 
                 {/* Safe Actions Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Action: Reindex */}
-                  <div className="p-4 rounded-2xl bg-white border border-slate-200/80 flex flex-col justify-between gap-3">
+                  <div className="p-4 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 mb-1.5">
-                        <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-rose-600">
+                        <div className="w-7 h-7 rounded-lg bg-surface-elevated flex items-center justify-center text-accent">
                           <RefreshCw size={14} />
                         </div>
-                        <h4 className="text-xs font-bold text-slate-900">
-                          Recompute Vectors
+                        <h4 className="text-xs font-bold text-text-primary flex items-center">
+                          <span>Refresh Search Index</span>
+                          <InfoTooltip text="Re-indexes document passages to ensure high-accuracy search retrieval." />
                         </h4>
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Re-calculates 384d semantic vectors across stored chunks
-                        using the active embedding model.
+                      <p className="text-[11px] text-text-muted leading-relaxed">
+                        Re-indexes document passages to ensure high-accuracy search retrieval.
                       </p>
                     </div>
 
@@ -471,12 +465,12 @@ export function SettingsView() {
                       type="button"
                       onClick={handleReindex}
                       disabled={indexing}
-                      className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
+                      className="liquid-glass-button self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-xl text-xs font-semibold text-text-secondary hover:text-text-primary active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {indexing && (
                         <Loader2
                           size={12}
-                          className="animate-spin text-rose-600"
+                          className="animate-spin text-accent"
                         />
                       )}
                       <span>
@@ -486,19 +480,19 @@ export function SettingsView() {
                   </div>
 
                   {/* Action: Clear Logs */}
-                  <div className="p-4 rounded-2xl bg-white border border-slate-200/80 flex flex-col justify-between gap-3">
+                  <div className="p-4 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2 mb-1.5">
-                        <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
+                        <div className="w-7 h-7 rounded-lg bg-surface-elevated flex items-center justify-center text-text-secondary">
                           <Trash2 size={14} />
                         </div>
-                        <h4 className="text-xs font-bold text-slate-900">
-                          Purge Chat Transcripts
+                        <h4 className="text-xs font-bold text-text-primary flex items-center">
+                          <span>Clear Chat History</span>
+                          <InfoTooltip text="Deletes past chat conversation history while keeping your uploaded documents intact." />
                         </h4>
                       </div>
-                      <p className="text-[11px] text-slate-500 leading-relaxed">
-                        Clears all multi-turn dialogue threads and prompt edits.
-                        Document nodes remain untouched.
+                      <p className="text-[11px] text-text-muted leading-relaxed">
+                        Deletes past chat conversation history while keeping your uploaded documents intact.
                       </p>
                     </div>
 
@@ -506,44 +500,42 @@ export function SettingsView() {
                       type="button"
                       onClick={handleResetHistory}
                       disabled={resetting}
-                      className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
+                      className="liquid-glass-button self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-xl text-xs font-semibold text-text-secondary hover:text-text-primary active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
                     >
                       {resetting && (
                         <Loader2
                           size={12}
-                          className="animate-spin text-rose-600"
+                          className="animate-spin text-accent"
                         />
                       )}
-                      <span>{resetting ? "Purging..." : "Clear Threads"}</span>
+                      <span>{resetting ? "Purging..." : "Clear Chats"}</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Danger Zone Card */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-white border border-rose-200/80 space-y-3">
-                  <div className="flex items-center gap-2 text-rose-700">
+                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-rose-500/30 bg-rose-500/5 space-y-3">
+                  <div className="flex items-center gap-2 text-rose-500">
                     <AlertTriangle size={16} />
                     <h4 className="text-xs font-extrabold uppercase tracking-wider">
-                      Destructive Action: Complete Vault Purge
+                      Destructive Action: Complete Vault Reset
                     </h4>
                   </div>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Permanently deletes all uploaded PDFs, vector chunk
-                    embeddings, knowledge trees, and session history from cloud
-                    storage and the database.
+                  <p className="text-xs text-text-muted leading-relaxed">
+                    Permanently deletes all uploaded PDFs, indexed passages, knowledge graphs, and conversation history.
                   </p>
 
                   {!showPurgePrompt ? (
                     <button
                       type="button"
                       onClick={() => setShowPurgePrompt(true)}
-                      className="px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out transition-colors cursor-pointer"
+                      className="liquid-glass-button px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-500 rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out transition-colors cursor-pointer"
                     >
-                      Initiate Vault Wipe
+                      Initiate Reset
                     </button>
                   ) : (
-                    <div className="p-3 bg-rose-50/50 rounded-xl border border-rose-200 space-y-2">
-                      <p className="font-mono text-[10px] text-rose-800 font-bold">
+                    <div className="p-3 bg-surface rounded-xl border border-rose-500/30 space-y-2">
+                      <p className="font-mono text-[10px] text-rose-500 font-bold">
                         Type CONFIRM_DELETE to proceed:
                       </p>
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -552,7 +544,7 @@ export function SettingsView() {
                           value={confirmPurgeText}
                           onChange={(e) => setConfirmPurgeText(e.target.value)}
                           placeholder="CONFIRM_DELETE"
-                          className="bg-white border border-rose-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 outline-none flex-1"
+                          className="bg-surface-elevated border border-rose-500/30 rounded-lg px-2.5 py-1.5 text-xs font-mono text-text-primary outline-none flex-1 focus:border-rose-500"
                         />
                         <button
                           type="button"
@@ -560,9 +552,9 @@ export function SettingsView() {
                           disabled={
                             confirmPurgeText !== "CONFIRM_DELETE" || wiping
                           }
-                          className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold disabled:opacity-40 transition-colors cursor-pointer shrink-0 active:scale-[0.98] transition-transform duration-100 ease-out"
+                          className="px-3.5 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold disabled:opacity-40 transition-colors cursor-pointer shrink-0 active:scale-[0.98] transition-transform duration-100 ease-out shadow-xs"
                         >
-                          {wiping ? "Destroying..." : "Execute Purge"}
+                          {wiping ? "Destroying..." : "Execute Reset"}
                         </button>
                         <button
                           type="button"
@@ -570,7 +562,7 @@ export function SettingsView() {
                             setShowPurgePrompt(false);
                             setConfirmPurgeText("");
                           }}
-                          className="px-3 py-1.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-xs font-medium cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out"
+                          className="px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-secondary rounded-lg text-xs font-medium cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out"
                         >
                           Cancel
                         </button>
@@ -593,60 +585,137 @@ export function SettingsView() {
                 exit="exit"
                 className="space-y-4"
               >
-                <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/80 space-y-1">
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight">
-                    Workspace Configuration
+                <div className="p-4 sm:p-5 rounded-2xl bg-surface border border-border-subtle space-y-1">
+                  <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
+                    Workspace & Theme Configuration
                   </h3>
-                  <p className="text-xs text-slate-500 leading-relaxed max-w-xl">
-                    Manage visual theme tokens, internationalization, and
-                    client-side rendering behaviors.
+                  <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
+                    Configure your high-precision RAG color preset, iOS frosted glass aesthetic, and system localization.
                   </p>
                 </div>
 
+                {/* Color Presets Picker */}
+                <div className="p-4 sm:p-5 rounded-2xl bg-surface border border-border-subtle space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <label className="text-xs font-bold text-text-primary block">
+                        Color Theme Preset
+                      </label>
+                      <p className="text-[11px] text-text-muted mt-0.5">
+                        Instantly recolors surfaces, citation badges, and brand glows.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {[
+                      {
+                        key: "glacierCobalt",
+                        name: "Glacier Cobalt",
+                        desc: "High-trust precision & technical focus",
+                        gradient: "from-blue-600 to-sky-400",
+                        dot: "#3B82F6",
+                      },
+                      {
+                        key: "arcticEmerald",
+                        name: "Arctic Emerald",
+                        desc: "Financial & scientific intelligence",
+                        gradient: "from-teal-600 to-emerald-400",
+                        dot: "#14B8A6",
+                      },
+                      {
+                        key: "titaniumMono",
+                        name: "Titanium Mono",
+                        desc: "Apple Pro minimalist industrial",
+                        gradient: "from-slate-700 to-slate-400 dark:from-slate-200 dark:to-sky-400",
+                        dot: currentMode === "dark" ? "#E2E8F0" : "#0F172A",
+                      },
+                    ].map((p) => {
+                      const isSelected = currentPreset === p.key;
+                      return (
+                        <button
+                          key={p.key}
+                          type="button"
+                          onClick={() => setPreset(p.key)}
+                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer relative active:scale-[0.98] ${
+                            isSelected
+                              ? "bg-accent-soft border-accent ring-1 ring-accent shadow-xs"
+                              : "bg-surface-elevated border-border-subtle hover:bg-surface hover:border-border-subtle"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-3.5 h-3.5 rounded-full border border-white/20 shadow-xs"
+                                style={{ backgroundColor: p.dot }}
+                              />
+                              <span className="text-xs font-bold text-text-primary">
+                                {p.name}
+                              </span>
+                            </div>
+                            {isSelected && (
+                              <CheckCircle2 size={14} className="text-accent shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-text-muted leading-relaxed">
+                            {p.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Theme Selector */}
-                  <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2.5">
-                    <label className="text-xs font-bold text-slate-900 block">
-                      Interface Theme
+                  {/* Theme Mode Selector */}
+                  <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-2.5">
+                    <label className="text-xs font-bold text-text-primary block">
+                      Interface Mode
                     </label>
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => setTheme("light")}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
-                          theme === "light"
-                            ? "bg-rose-50 border-rose-300 text-rose-700"
-                            : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                        onClick={() => {
+                          setMode("light");
+                          setTheme("light");
+                        }}
+                        className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
+                          currentMode === "light"
+                            ? "bg-accent-soft border-accent text-accent font-semibold"
+                            : "bg-surface-elevated border-border-subtle text-text-secondary hover:bg-surface"
                         }`}
                       >
-                        <Sun size={13} />
+                        <Sun size={14} />
                         <span>Light Mode</span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => setTheme("dark")}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
-                          theme === "dark"
-                            ? "bg-slate-900 border-slate-900 text-white"
-                            : "bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100"
+                        onClick={() => {
+                          setMode("dark");
+                          setTheme("dark");
+                        }}
+                        className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
+                          currentMode === "dark"
+                            ? "bg-accent-soft border-accent text-accent font-semibold"
+                            : "bg-surface-elevated border-border-subtle text-text-secondary hover:bg-surface"
                         }`}
                       >
-                        <Moon size={13} />
+                        <Moon size={14} />
                         <span>Dark Mode</span>
                       </button>
                     </div>
                   </div>
 
                   {/* Language Selector */}
-                  <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2.5">
-                    <label className="text-xs font-bold text-slate-900 block">
+                  <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-2.5">
+                    <label className="text-xs font-bold text-text-primary block">
                       Localization
                     </label>
                     <select
                       value={language}
                       onChange={(e) => setLanguage(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-xs font-medium text-slate-800 focus:outline-none focus:border-rose-400 cursor-pointer"
+                      className="w-full bg-surface-elevated border border-border-subtle rounded-xl p-2.5 text-xs font-medium text-text-primary focus:outline-none focus:border-accent cursor-pointer"
                     >
                       <option value="en">English (United States)</option>
                       <option value="es">Español (Spanish)</option>

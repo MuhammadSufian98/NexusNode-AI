@@ -3,6 +3,9 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import { Document, Page, pdfjs } from "react-pdf";
+import "react-pdf/dist/Page/AnnotationLayer.css";
+import "react-pdf/dist/Page/TextLayer.css";
 import {
   X,
   ChevronLeft,
@@ -13,21 +16,25 @@ import {
   Download,
   Loader2,
   AlertCircle,
-  FileText,
-  ExternalLink,
   RefreshCw,
 } from "lucide-react";
 import API_BASE_URL, { API_BASE_URL as NamedApiBaseUrl } from "@/lib/apiBaseUrl";
+import { getPdfData } from "@/lib/pdfCache";
+
+// Configure react-pdf worker in client environment
+if (typeof window !== "undefined") {
+  pdfjs.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjs.version}/build/pdf.worker.min.mjs`;
+}
 
 const slideVariants = {
-  enter: (dir) => ({ x: dir > 0 ? 60 : -60, opacity: 0 }),
+  enter: (dir) => ({ x: dir > 0 ? 40 : -40, opacity: 0 }),
   center: {
     x: 0,
     opacity: 1,
     transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] },
   },
   exit: (dir) => ({
-    x: dir < 0 ? 60 : -60,
+    x: dir < 0 ? 40 : -40,
     opacity: 0,
     transition: { duration: 0.12, ease: "easeIn" },
   }),
@@ -37,139 +44,199 @@ export default function PdfViewer({
   isOpen,
   onClose,
   documentId,
+  pdfUrl,
   fileName,
   pageCount = 0,
   initialPage = 1,
+  highlightSnippet = "",
+  apiBaseUrl,
 }) {
   const [mounted, setMounted] = useState(false);
   const [pageNumber, setPageNumber] = useState(initialPage);
   const [pageInput, setPageInput] = useState(String(initialPage));
   const [totalPages, setTotalPages] = useState(pageCount || 1);
   const [direction, setDirection] = useState(0);
-  const [scale, setScale] = useState(1.0);
+  const [scale, setScale] = useState(1.15);
   const [rotation, setRotation] = useState(0);
-  const [imageLoading, setImageLoading] = useState(true);
+  const [documentLoading, setDocumentLoading] = useState(true);
+  const [pageLoading, setPageLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
-  const [blobUrl, setBlobUrl] = useState(null);
-  const [retryTrigger, setRetryTrigger] = useState(0);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
+  const [pdfFile, setPdfFile] = useState(null);
+  const [containerWidth, setContainerWidth] = useState(null);
 
+  const containerRef = useRef(null);
+  const resizeTimerRef = useRef(null);
+
+  // Synchronize initial page and total count props when values change
   const [prevInitialPage, setPrevInitialPage] = useState(initialPage);
-  const [prevPageCount, setPrevPageCount] = useState(pageCount);
-
   if (initialPage !== prevInitialPage) {
     setPrevInitialPage(initialPage);
-    setPageNumber(initialPage);
-    setPageInput(String(initialPage));
+    if (initialPage && initialPage > 0) {
+      setPageNumber(initialPage);
+      setPageInput(String(initialPage));
+    }
   }
 
-  if (pageCount && pageCount > 0 && pageCount !== prevPageCount) {
+  const [prevPageCount, setPrevPageCount] = useState(pageCount);
+  if (pageCount !== prevPageCount) {
     setPrevPageCount(pageCount);
-    setTotalPages(pageCount);
+    if (pageCount && pageCount > 0) {
+      setTotalPages(pageCount);
+    }
   }
 
-  const abortControllerRef = useRef(null);
-  const blobUrlRef = useRef(null);
-
-  const baseUrl = (API_BASE_URL || NamedApiBaseUrl || "http://localhost:5000").replace(/\/$/, "");
+  const currentDocKey = `${documentId || ""}-${pdfUrl || ""}`;
+  const [prevDocKey, setPrevDocKey] = useState(currentDocKey);
+  if (currentDocKey !== prevDocKey) {
+    setPrevDocKey(currentDocKey);
+    setPdfFile(null);
+    setDocumentLoading(true);
+    setHasError(false);
+    setErrorMessage("");
+  }
 
   // Mount detection for React portal
   useEffect(() => {
     const id = requestAnimationFrame(() => setMounted(true));
+    return () => cancelAnimationFrame(id);
+  }, []);
+
+  const baseUrl = (apiBaseUrl || API_BASE_URL || NamedApiBaseUrl || "http://localhost:5000").replace(/\/$/, "");
+
+  // Load PDF as an in-memory authenticated ArrayBuffer with memoized file identity (IDM-proof)
+  useEffect(() => {
+    let isCancelled = false;
+
+    if (!isOpen || (!documentId && !pdfUrl)) {
+      return;
+    }
+
+    getPdfData({
+      documentId,
+      customUrl: pdfUrl,
+      baseUrl,
+      forceRefresh: retryKey > 0,
+    })
+      .then((data) => {
+        if (!isCancelled) {
+          setPdfFile(data);
+          setHasError(false);
+        }
+      })
+      .catch((err) => {
+        if (!isCancelled) {
+          console.error("[PdfViewer] Failed to fetch PDF binary:", err);
+          setHasError(true);
+          setDocumentLoading(false);
+          setPageLoading(false);
+          setErrorMessage(err?.message || "Failed to load PDF document.");
+        }
+      });
+
     return () => {
-      cancelAnimationFrame(id);
-      if (blobUrlRef.current) {
-        URL.revokeObjectURL(blobUrlRef.current);
-        blobUrlRef.current = null;
+      isCancelled = true;
+    };
+  }, [isOpen, documentId, pdfUrl, baseUrl, retryKey]);
+
+  // Debounce ResizeObserver by 120ms to stabilize page width and prevent canvas thrashing
+  useEffect(() => {
+    if (!containerRef.current) return;
+
+    const updateWidth = (entry) => {
+      const width = entry?.contentRect?.width || containerRef.current?.clientWidth;
+      if (!width) return;
+
+      if (resizeTimerRef.current) {
+        clearTimeout(resizeTimerRef.current);
+      }
+      resizeTimerRef.current = setTimeout(() => {
+        setContainerWidth(Math.floor(width));
+      }, 120);
+    };
+
+    const initialWidth = containerRef.current.clientWidth;
+    if (initialWidth) {
+      setContainerWidth(Math.floor(initialWidth));
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      if (entries[0]) {
+        updateWidth(entries[0]);
+      }
+    });
+
+    observer.observe(containerRef.current);
+
+    return () => {
+      observer.disconnect();
+      if (resizeTimerRef.current) {
+        clearTimeout(resizeTimerRef.current);
       }
     };
   }, []);
 
-  // Fetch page preview with active AbortController cancellation
-  useEffect(() => {
-    if (!isOpen || !documentId) return;
+  // Document load callbacks
+  const onDocumentLoadSuccess = useCallback(({ numPages }) => {
+    setTotalPages(numPages);
+    setDocumentLoading(false);
+    setHasError(false);
+    setErrorMessage("");
+  }, []);
 
-    // Abort previous in-flight task on rapid page changes
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
+  const onDocumentLoadError = useCallback((error) => {
+    console.error("[PdfViewer] Document load error:", error);
+    setHasError(true);
+    setDocumentLoading(false);
+    setPageLoading(false);
+    setErrorMessage(error?.message || "Failed to load PDF document.");
+  }, []);
 
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
+  // Custom text renderer to highlight matching snippet tokens
+  const textRenderer = useMemo(() => {
+    if (!highlightSnippet || !highlightSnippet.trim()) return undefined;
 
-    let isSubscribed = true;
-    queueMicrotask(() => {
-      if (isSubscribed) {
-        setImageLoading(true);
-        setHasError(false);
-      }
-    });
+    const cleanSnippet = highlightSnippet.replace(/[^\w\s]/g, " ").trim();
+    const words = Array.from(new Set(cleanSnippet.split(/\s+/).filter((w) => w.length >= 3)));
+    if (words.length === 0) return undefined;
 
-    const targetUrl = `${baseUrl}/api/rag/documents/${documentId}/page-preview?page=${pageNumber}`;
+    const escapedWords = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const regex = new RegExp(`(${escapedWords.join("|")})`, "gi");
 
-    fetch(targetUrl, {
-      method: "GET",
-      credentials: "include",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) {
-          throw new Error(`Render failed with status: ${response.status}`);
-        }
+    return function customRenderer(textItem) {
+      const text = textItem.str;
+      if (!text || !regex.test(text)) return text;
 
-        // Dynamically extract page count if server reported it
-        const totalHeader = response.headers.get("x-total-pages");
-        if (totalHeader) {
-          const parsed = parseInt(totalHeader, 10);
-          if (!isNaN(parsed) && parsed > 0) {
-            setTotalPages((prev) => Math.max(prev, parsed));
-          }
-        }
-
-        return response.blob();
-      })
-      .then((blob) => {
-        if (!isSubscribed) return;
-
-        // Revoke previous blob URL to avoid memory leak
-        if (blobUrlRef.current) {
-          URL.revokeObjectURL(blobUrlRef.current);
-        }
-
-        const newBlobUrl = URL.createObjectURL(blob);
-        blobUrlRef.current = newBlobUrl;
-        setBlobUrl(newBlobUrl);
-        setImageLoading(false);
-        setHasError(false);
-      })
-      .catch((err) => {
-        if (err.name === "AbortError" || !isSubscribed) {
-          // Normal cancellation on rapid pagination
-          return;
-        }
-        console.warn("[PdfViewer] Page render request failed:", err.message);
-        if (blobUrlRef.current) {
-          URL.revokeObjectURL(blobUrlRef.current);
-          blobUrlRef.current = null;
-        }
-        setBlobUrl(null);
-        setImageLoading(false);
-        setHasError(true);
-      });
-
-    return () => {
-      isSubscribed = false;
-      controller.abort();
+      const parts = text.split(regex);
+      return parts.map((part, index) =>
+        regex.test(part) ? (
+          <mark
+            key={index}
+            className="bg-accent-soft text-text-primary font-semibold rounded px-0.5 border-b-2 border-accent shadow-2xs"
+            data-highlight-match="true"
+          >
+            {part}
+          </mark>
+        ) : (
+          part
+        )
+      );
     };
-  }, [isOpen, documentId, pageNumber, retryTrigger, baseUrl]);
+  }, [highlightSnippet]);
 
-  // Clean up blob on modal close
-  useEffect(() => {
-    if (!isOpen && blobUrlRef.current) {
-      URL.revokeObjectURL(blobUrlRef.current);
-      blobUrlRef.current = null;
-      setBlobUrl(null);
+  // When page renders, auto-scroll to the first highlighted word
+  const handlePageRenderSuccess = useCallback(() => {
+    setPageLoading(false);
+    if (highlightSnippet) {
+      setTimeout(() => {
+        const match = containerRef.current?.querySelector('[data-highlight-match="true"]');
+        if (match) {
+          match.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 180);
     }
-  }, [isOpen]);
+  }, [highlightSnippet]);
 
   const paginate = useCallback(
     (newDirection) => {
@@ -178,6 +245,7 @@ export default function PdfViewer({
         setDirection(newDirection);
         setPageNumber(target);
         setPageInput(String(target));
+        setPageLoading(true);
       }
     },
     [pageNumber, totalPages]
@@ -188,33 +256,36 @@ export default function PdfViewer({
     if (!isNaN(parsed) && parsed >= 1 && parsed <= totalPages) {
       setDirection(parsed > pageNumber ? 1 : -1);
       setPageNumber(parsed);
+      setPageLoading(true);
     } else {
       setPageInput(String(pageNumber));
     }
   };
 
-  const handleDragEnd = (e, { offset, velocity }) => {
-    const swipePower = Math.abs(offset.x) * velocity.x;
-    if (swipePower < -10000 || offset.x < -80) {
-      paginate(1);
-    } else if (swipePower > 10000 || offset.x > 80) {
-      paginate(-1);
-    }
-  };
-
   const handleDownload = () => {
-    if (!documentId) return;
-    const downloadEndpoint = `${baseUrl}/api/rag/documents/${documentId}/preview-stream`;
+    if (!pdfFile?.data && !documentId) return;
+    let url;
+    if (pdfFile?.data) {
+      const blob = new Blob([pdfFile.data], { type: "application/pdf" });
+      url = URL.createObjectURL(blob);
+    } else {
+      url = `${baseUrl}/api/rag/documents/${documentId}/preview-stream`;
+    }
     const a = document.createElement("a");
-    a.href = downloadEndpoint;
+    a.href = url;
     a.download = fileName || "document.pdf";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    if (pdfFile?.data) {
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
   };
 
   const handleRetry = () => {
-    setRetryTrigger((prev) => prev + 1);
+    setHasError(false);
+    setDocumentLoading(true);
+    setRetryKey((k) => k + 1);
   };
 
   // Keyboard navigation (ArrowLeft / ArrowRight / Escape)
@@ -240,44 +311,43 @@ export default function PdfViewer({
 
   if (!isOpen || !mounted) return null;
 
-  const downloadEndpoint = `${baseUrl}/api/rag/documents/${documentId}/preview-stream`;
-
   const modalNode = (
     <div
-      className="fixed inset-0 z-[999999] flex items-center justify-center p-3 sm:p-5 bg-slate-950/65 backdrop-blur-md select-none"
+      className="fixed inset-0 z-[999999] flex items-center justify-center p-2 sm:p-4 bg-black/50 dark:bg-black/70 select-none"
       onClick={(e) => {
         e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="relative w-full max-w-5xl h-[88vh] bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+        className="relative w-full max-w-6xl h-[92vh] bg-surface border border-border-subtle rounded-2xl flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header Toolbar */}
-        <div className="h-14 px-4 bg-[#F8F9FA] border-b border-slate-200 flex items-center justify-between shrink-0 gap-3">
+        <div className="h-14 px-4 bg-surface-elevated border-b border-border-subtle flex items-center justify-between shrink-0 gap-3">
           <div className="min-w-0 flex items-center gap-2">
-            <span className="font-mono text-[9px] font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 shrink-0">
-              PREVIEW
+            <span className="font-mono text-[9px] font-bold text-citation-accent bg-citation-bg px-1.5 py-0.5 rounded border border-citation-border shrink-0">
+              VECTOR PDF
             </span>
-            <h3 className="text-xs sm:text-sm font-bold text-slate-900 truncate" title={fileName}>
+            <h3 className="text-xs sm:text-sm font-bold text-text-primary truncate" title={fileName}>
               {fileName || "Document Preview"}
             </h3>
-            {totalPages > 80 && (
-              <span className="hidden md:inline font-mono text-[9px] text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
-                Large Doc ({totalPages}p)
+            {highlightSnippet && (
+              <span className="hidden md:inline-flex items-center gap-1 font-mono text-[9px] text-citation-accent bg-citation-bg border border-citation-border px-1.5 py-0.5 rounded shrink-0">
+                Grounding Highlight Active
               </span>
             )}
           </div>
 
           {/* Navigation & Zoom Controls */}
-          <div className="hidden sm:flex items-center gap-1.5 bg-white border border-slate-200 px-2 py-1 rounded-xl shadow-xs">
+          <div className="hidden sm:flex items-center gap-1.5 bg-surface border border-border-subtle px-2 py-1 rounded-xl shadow-xs">
             <button
               type="button"
               onClick={() => paginate(-1)}
               disabled={pageNumber <= 1}
-              className="p-1 text-slate-500 hover:text-slate-800 disabled:opacity-30 cursor-pointer active:scale-[0.97] transition-transform"
+              className="p-1 text-text-secondary hover:text-text-primary disabled:opacity-30 cursor-pointer active:scale-[0.97] transition-transform"
               title="Previous Page (Left Arrow)"
+              aria-label="Previous Page"
             >
               <ChevronLeft size={14} />
             </button>
@@ -289,9 +359,10 @@ export default function PdfViewer({
                 onChange={(e) => setPageInput(e.target.value)}
                 onBlur={handlePageInputSubmit}
                 onKeyDown={(e) => e.key === "Enter" && handlePageInputSubmit()}
-                className="w-10 text-center font-mono text-[11px] font-bold text-slate-800 bg-slate-50 border border-slate-200 rounded py-0.5 outline-none focus:border-rose-400"
+                aria-label="Current page number"
+                className="w-10 text-center font-mono text-[11px] font-bold text-text-primary bg-surface-elevated border border-border-subtle rounded py-0.5 outline-none focus:border-accent"
               />
-              <span className="font-mono text-[11px] font-semibold text-slate-400">
+              <span className="font-mono text-[11px] font-semibold text-text-muted">
                 / {totalPages}
               </span>
             </div>
@@ -300,43 +371,47 @@ export default function PdfViewer({
               type="button"
               onClick={() => paginate(1)}
               disabled={pageNumber >= totalPages}
-              className="p-1 text-slate-500 hover:text-slate-800 disabled:opacity-30 cursor-pointer active:scale-[0.97] transition-transform"
+              className="p-1 text-text-secondary hover:text-text-primary disabled:opacity-30 cursor-pointer active:scale-[0.97] transition-transform"
               title="Next Page (Right Arrow)"
+              aria-label="Next Page"
             >
               <ChevronRight size={14} />
             </button>
 
-            <div className="w-px h-3.5 bg-slate-200 mx-1" />
+            <div className="w-px h-3.5 bg-border-subtle mx-1" />
 
             <button
               type="button"
               onClick={() => setScale((s) => Math.max(0.6, s - 0.15))}
-              className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer active:scale-[0.97] transition-transform"
+              className="p-1 text-text-secondary hover:text-text-primary cursor-pointer active:scale-[0.97] transition-transform"
               title="Zoom Out"
+              aria-label="Zoom Out"
             >
               <ZoomOut size={13} />
             </button>
 
-            <span className="font-mono text-[10px] text-slate-400 min-w-8 text-center">
+            <span className="font-mono text-[10px] text-text-muted min-w-8 text-center">
               {Math.round(scale * 100)}%
             </span>
 
             <button
               type="button"
               onClick={() => setScale((s) => Math.min(2.5, s + 0.15))}
-              className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer active:scale-[0.97] transition-transform"
+              className="p-1 text-text-secondary hover:text-text-primary cursor-pointer active:scale-[0.97] transition-transform"
               title="Zoom In"
+              aria-label="Zoom In"
             >
               <ZoomIn size={13} />
             </button>
 
-            <div className="w-px h-3.5 bg-slate-200 mx-1" />
+            <div className="w-px h-3.5 bg-border-subtle mx-1" />
 
             <button
               type="button"
               onClick={() => setRotation((r) => (r + 90) % 360)}
-              className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer active:scale-[0.97] transition-transform"
+              className="p-1 text-text-secondary hover:text-text-primary cursor-pointer active:scale-[0.97] transition-transform"
               title="Rotate 90°"
+              aria-label="Rotate 90 degrees"
             >
               <RotateCw size={13} />
             </button>
@@ -347,8 +422,9 @@ export default function PdfViewer({
             <button
               type="button"
               onClick={handleDownload}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all"
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-surface hover:bg-surface-elevated border border-border-subtle text-text-primary text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all"
               title="Download Original PDF"
+              aria-label="Download Original PDF"
             >
               <Download size={13} />
               <span className="hidden sm:inline">Download</span>
@@ -357,8 +433,9 @@ export default function PdfViewer({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl cursor-pointer active:scale-[0.97] transition-colors"
+              className="p-1.5 text-text-muted hover:text-text-primary hover:bg-surface-elevated rounded-xl cursor-pointer active:scale-[0.97] transition-colors"
               title="Close (Esc)"
+              aria-label="Close PDF Viewer"
             >
               <X size={16} />
             </button>
@@ -366,27 +443,32 @@ export default function PdfViewer({
         </div>
 
         {/* Viewport Stage */}
-        <div className="flex-1 w-full h-full overflow-hidden bg-[#F1F3F5] flex items-center justify-center relative p-4">
+        <div
+          ref={containerRef}
+          className="flex-1 w-full h-full overflow-auto bg-canvas flex items-center justify-center relative p-4 overscroll-contain"
+        >
           {/* Loading Indicator */}
-          {imageLoading && !hasError && (
-            <div className="absolute z-20 flex flex-col items-center justify-center gap-2 bg-white/90 backdrop-blur-xs px-4 py-3 rounded-2xl shadow-sm border border-slate-200">
-              <Loader2 size={22} className="animate-spin text-rose-600" />
-              <span className="text-xs font-mono text-slate-700">Rendering page {pageNumber}...</span>
+          {(documentLoading || pageLoading) && !hasError && (
+            <div className="absolute z-20 flex flex-col items-center justify-center gap-2 bg-surface/95 backdrop-blur-xs px-5 py-3.5 rounded-2xl shadow-sm border border-border-subtle">
+              <Loader2 size={22} className="animate-spin text-citation-accent" />
+              <span className="text-xs font-mono text-text-secondary font-medium">
+                {documentLoading ? "Loading PDF document..." : `Rendering page ${pageNumber}...`}
+              </span>
             </div>
           )}
 
-          {/* Graceful Error State */}
+          {/* Error State */}
           {hasError && (
-            <div className="z-10 flex flex-col items-center justify-center gap-3 p-6 text-center max-w-md bg-white border border-rose-200 rounded-2xl shadow-sm">
-              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
+            <div className="z-10 flex flex-col items-center justify-center gap-3 p-6 text-center max-w-md bg-surface border border-citation-border rounded-2xl shadow-sm">
+              <div className="w-10 h-10 rounded-xl bg-citation-bg border border-citation-border flex items-center justify-center text-citation-accent">
                 <AlertCircle size={20} />
               </div>
               <div className="space-y-1">
-                <h4 className="text-sm font-bold text-slate-900">
-                  Unable to render preview for this page.
+                <h4 className="text-sm font-bold text-text-primary">
+                  Unable to load PDF document
                 </h4>
-                <p className="text-xs text-slate-500 leading-relaxed">
-                  The server could not rasterize page {pageNumber}. You can retry or access the complete PDF directly.
+                <p className="text-xs text-text-muted leading-relaxed">
+                  {errorMessage || "The vector stream could not be loaded into memory. You can retry or open the file directly."}
                 </p>
               </div>
 
@@ -394,63 +476,49 @@ export default function PdfViewer({
                 <button
                   type="button"
                   onClick={handleRetry}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all shadow-xs"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-primary text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all shadow-xs"
                 >
                   <RefreshCw size={12} />
-                  <span>Retry Preview</span>
+                  <span>Retry Stream</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={handleDownload}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all"
-                >
-                  <Download size={12} />
-                  <span>Download PDF</span>
-                </button>
-
-                <a
-                  href={downloadEndpoint}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-semibold rounded-xl cursor-pointer active:scale-[0.97] transition-all"
-                >
-                  <ExternalLink size={12} />
-                  <span>Open Full PDF</span>
-                </a>
               </div>
             </div>
           )}
 
-          {/* Rasterized Page Image View (only rendered when blobUrl exists and no error) */}
-          {!hasError && blobUrl && (
-            <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
-              <AnimatePresence initial={false} custom={direction} mode="wait">
-                <motion.div
-                  key={`${documentId}-${pageNumber}`}
-                  custom={direction}
-                  variants={slideVariants}
-                  initial="enter"
-                  animate="center"
-                  exit="exit"
-                  drag="x"
-                  dragConstraints={{ left: 0, right: 0 }}
-                  dragElastic={0.2}
-                  onDragEnd={handleDragEnd}
-                  style={{
-                    transform: `scale(${scale}) rotate(${rotation}deg)`,
-                    transition: "transform 160ms cubic-bezier(0.23, 1, 0.32, 1)",
-                  }}
-                  className="cursor-grab active:cursor-grabbing max-h-full max-w-full flex items-center justify-center shadow-md rounded-lg overflow-hidden bg-white border border-slate-200"
-                >
-                  <img
-                    src={blobUrl}
-                    alt={`Page ${pageNumber}`}
-                    className="max-h-[78vh] w-auto object-contain select-none pointer-events-none"
-                    draggable={false}
-                  />
-                </motion.div>
-              </AnimatePresence>
+          {/* Native Vector react-pdf Document & Page Viewport (ArrayBuffer in-memory) */}
+          {pdfFile && !hasError && (
+            <div className="relative flex items-center justify-center m-auto">
+              <Document
+                file={pdfFile}
+                onLoadSuccess={onDocumentLoadSuccess}
+                onLoadError={onDocumentLoadError}
+                loading={null}
+                className="flex items-center justify-center"
+              >
+                <AnimatePresence initial={false} custom={direction} mode="wait">
+                  <motion.div
+                    key={`${documentId}-${pageNumber}`}
+                    custom={direction}
+                    variants={slideVariants}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    className="flex items-center justify-center"
+                  >
+                    <Page
+                      pageNumber={pageNumber}
+                      width={containerWidth ? Math.min(containerWidth - 48, 1100) * scale : undefined}
+                      rotate={rotation}
+                      renderTextLayer={true}
+                      renderAnnotationLayer={true}
+                      customTextRenderer={textRenderer}
+                      onRenderSuccess={handlePageRenderSuccess}
+                      loading={null}
+                      className="shadow-xl rounded-lg overflow-hidden bg-white border border-slate-200/90 select-text"
+                    />
+                  </motion.div>
+                </AnimatePresence>
+              </Document>
             </div>
           )}
         </div>

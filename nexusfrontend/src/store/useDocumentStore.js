@@ -8,6 +8,9 @@ import { formatDocument, createInitialDocument } from "@/types/schemas";
 /**
  * Domain store for Document Vault operations
  */
+let pollerTimeout = null;
+let currentDelay = 2000;
+
 export const useDocumentStore = create((set, get) => ({
   documents: [],
   selectedDocument: null,
@@ -21,10 +24,59 @@ export const useDocumentStore = create((set, get) => ({
   setUploadProgress: (uploadProgress) => set({ uploadProgress }),
   setSelectedDocument: (selectedDocument) => set({ selectedDocument }),
 
+  // Polling management for background vector indexing
+  triggerPolling: () => {
+    if (pollerTimeout) return;
+    currentDelay = 2000;
+
+    const checkAndPoll = async () => {
+      const docs = get().documents;
+      const hasProcessing = docs.some(
+        (d) => d.status === "processing" || d.status === "pending" || d.status === "chunking"
+      );
+
+      if (!hasProcessing) {
+        currentDelay = 2000;
+        pollerTimeout = null;
+        return;
+      }
+
+      try {
+        await get().fetchDocuments({ silent: true });
+      } catch (err) {
+        console.warn("[useDocumentStore] Ingestion status check error:", err.message);
+      }
+
+      const updatedDocs = get().documents;
+      const stillProcessing = updatedDocs.some(
+        (d) => d.status === "processing" || d.status === "pending" || d.status === "chunking"
+      );
+
+      if (stillProcessing) {
+        currentDelay = Math.min(currentDelay * 2, 15000); // 2s -> 4s -> 8s -> 15s exponential backoff
+        pollerTimeout = setTimeout(checkAndPoll, currentDelay);
+      } else {
+        currentDelay = 2000;
+        pollerTimeout = null;
+        set({ isUploading: false, uploadProgress: 0 });
+      }
+    };
+
+    pollerTimeout = setTimeout(checkAndPoll, currentDelay);
+  },
+
+  stopPolling: () => {
+    if (pollerTimeout) {
+      clearTimeout(pollerTimeout);
+      pollerTimeout = null;
+      currentDelay = 2000;
+    }
+  },
+
   // 1. Fetch Documents from Vault
-  fetchDocuments: async () => {
+  fetchDocuments: async (options = {}) => {
     try {
-      set({ isLoading: true });
+      if (!options.silent) set({ isLoading: true });
       const data = await documentsApi.fetchDocuments();
       const docsArray = Array.isArray(data) ? data : data.documents || [];
       const mapped = docsArray.map((doc) => formatDocument(doc));
@@ -34,10 +86,24 @@ export const useDocumentStore = create((set, get) => ({
         isLoading: false,
       });
 
+      const hasProcessing = mapped.some(
+        (d) => d.status === "processing" || d.status === "pending" || d.status === "chunking"
+      );
+
+      if (hasProcessing) {
+        get().triggerPolling();
+      } else if (get().isUploading && get().uploadProgress >= 100) {
+        setTimeout(() => {
+          set({ isUploading: false, uploadProgress: 0 });
+        }, 1500);
+      }
+
       return mapped;
     } catch (error) {
       set({ isLoading: false });
-      toast.error(error.userFriendlyMessage || error.message || "Failed to load document vault.");
+      if (!options.silent) {
+        toast.error(error.userFriendlyMessage || error.message || "Failed to load document vault.");
+      }
       return [];
     }
   },
@@ -46,6 +112,11 @@ export const useDocumentStore = create((set, get) => ({
   handleFileUpload: async (eOrFile) => {
     const file = eOrFile?.target?.files ? eOrFile.target.files[0] : eOrFile;
     if (!file) return null;
+
+    if (file.size === 0) {
+      toast.error("Empty document (0 bytes) cannot be ingested.");
+      return null;
+    }
 
     // Validate PDF type and size (< 50MB)
     const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
@@ -82,7 +153,7 @@ export const useDocumentStore = create((set, get) => ({
         onUploadProgress: (progressEvent) => {
           if (progressEvent.total) {
             const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
-            set({ uploadProgress: percent });
+            set({ uploadProgress: Math.min(percent, 95) });
           }
         },
       });
@@ -97,7 +168,19 @@ export const useDocumentStore = create((set, get) => ({
         uploadProgress: 100,
       }));
 
-      toast.success("Document indexed successfully!");
+      if (formattedDoc.status === "ready") {
+        toast.success("Document indexed successfully!");
+        setTimeout(() => {
+          set({ isUploading: false, uploadProgress: 0 });
+        }, 1800);
+      } else {
+        // Asynchronous background vectorization active
+        get().triggerPolling();
+        setTimeout(() => {
+          set({ isUploading: false, uploadProgress: 0 });
+        }, 3000);
+      }
+
       return formattedDoc;
     } catch (error) {
       set((state) => ({
@@ -113,13 +196,11 @@ export const useDocumentStore = create((set, get) => ({
               }
             : doc
         ),
+        isUploading: false,
+        uploadProgress: 0,
       }));
       toast.error(error.userFriendlyMessage || error.message || "Upload failed");
       return null;
-    } finally {
-      setTimeout(() => {
-        set({ isUploading: false, uploadProgress: 0 });
-      }, 500);
     }
   },
 

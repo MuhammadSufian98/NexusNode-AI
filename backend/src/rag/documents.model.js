@@ -80,5 +80,7 @@ const documentSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+documentSchema.index({ userId: 1, uploadedAt: -1 });
+
 const Document = mongoose.model("Document", documentSchema);
 export default Document;

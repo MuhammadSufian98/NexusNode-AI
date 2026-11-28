@@ -18,7 +18,7 @@ const tempCodeSchema = new mongoose.Schema(
     expiresAt: {
       type: Date,
       required: true,
-      expires: 300,
+      expires: 0,
     },
   },
   { timestamps: true },

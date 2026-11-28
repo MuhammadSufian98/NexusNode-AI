@@ -14,9 +14,9 @@ import authRoutes from "./src/auth/auth.routes.js";
 import profileRoutes from "./src/profile/profile.routes.js";
 import ragRoutes from "./src/rag/rag.routes.js";
 import chatRoutes from "./src/chat/chat.routes.js";
-import treeRoutes from "./src/routes/tree.routes.js";
+// import treeRoutes from "./src/routes/tree.routes.js"; // Deprecated: ungrounded ancillary mindmap
 import overviewRoutes from "./src/routes/overview.routes.js";
-import settingsRoutes from "./src/routes/routes/settings.routes.js";
+import settingsRoutes from "./src/routes/settings.routes.js";
 import {
   notFoundHandler,
   errorHandler,
@@ -54,14 +54,7 @@ const isAllowedOrigin = (origin = "") => {
 
   if (!cleanedOrigin) return false;
 
-  if (ALLOWED_ORIGINS.includes(cleanedOrigin)) {
-    return true;
-  }
-
-  return (
-    /\.vercel\.app$/.test(cleanedOrigin) ||
-    /\.onrender\.com$/.test(cleanedOrigin)
-  );
+  return ALLOWED_ORIGINS.includes(cleanedOrigin);
 };
 
 const corsOptions = {
@@ -82,7 +75,19 @@ const corsOptions = {
   },
   credentials: true,
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+  allowedHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-Requested-With",
+    "Range",
+    "X-Pdf-Viewer",
+  ],
+  exposedHeaders: [
+    "Content-Range",
+    "Accept-Ranges",
+    "Content-Length",
+    "Content-Disposition",
+  ],
   optionsSuccessStatus: 204,
   maxAge: 60 * 60,
 };
@@ -145,7 +150,8 @@ app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
 app.use("/api/rag", ragRoutes);
 app.use("/api/chat", chatRoutes);
-app.use("/api/rag/tree", treeRoutes);
+// Deprecated ungrounded ancillary endpoints disabled ahead of FYP submission:
+// app.use("/api/rag/tree", treeRoutes);
 app.use("/api/overview", overviewRoutes);
 app.use("/api/settings", settingsRoutes);
 

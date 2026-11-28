@@ -13,10 +13,35 @@ export const notFoundHandler = (req, res) => {
   });
 };
 
+const SENSITIVE_KEYS = new Set([
+  "password",
+  "apiKey",
+  "token",
+  "code",
+  "openaiKey",
+  "geminiKey",
+]);
+
+const sanitizeBody = (obj) => {
+  if (!obj || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) return obj.map(sanitizeBody);
+  const sanitized = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (SENSITIVE_KEYS.has(key)) {
+      sanitized[key] = "[REDACTED]";
+    } else if (typeof value === "object" && value !== null) {
+      sanitized[key] = sanitizeBody(value);
+    } else {
+      sanitized[key] = value;
+    }
+  }
+  return sanitized;
+};
+
 export const errorHandler = (err, req, res, _next) => {
   console.error("\n❌ ============== BROWSER TRANSACTION CRASH ==============");
   console.error(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`);
-  console.error(`💡 Request Body:`, JSON.stringify(req.body, null, 2));
+  console.error(`💡 Request Body:`, JSON.stringify(sanitizeBody(req.body), null, 2));
   console.error(`🔥 Error Message: ${err.message}`);
   console.error(`🎛️ Stack Trace:\n`, err.stack);
   console.error("=========================================================\n");

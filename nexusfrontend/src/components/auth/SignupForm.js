@@ -29,11 +29,11 @@ const SignupFormInput = ({
   onChange,
 }) => (
   <div className="space-y-1">
-    <label className="text-[8px] font-black uppercase tracking-wider text-slate-400 ml-0.5">
+    <label className="text-[10px] font-bold uppercase tracking-wider text-text-muted ml-0.5">
       {label}
     </label>
     <div className="relative group">
-      <div className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-300 group-focus-within:text-rose-600 transition-colors z-10">
+      <div className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted group-focus-within:text-accent transition-colors z-10">
         {icon}
       </div>
       <input
@@ -41,16 +41,16 @@ const SignupFormInput = ({
         value={value}
         onChange={onChange}
         placeholder={placeholder}
-        className="w-full bg-white/50 border border-slate-200 rounded-xl py-2.5 pl-10 pr-4 text-sm outline-none focus:border-rose-600 focus:ring-4 focus:ring-rose-500/5 transition-all"
+        className="w-full bg-surface-elevated border border-border-subtle rounded-xl py-2.5 pl-10 pr-10 text-sm text-text-primary placeholder:text-text-muted outline-none focus:border-accent focus:ring-2 focus:ring-accent-soft transition-all"
         required
       />
       {isPassword && (
         <button
           type="button"
           onClick={onTogglePass}
-          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-slate-600 z-10"
+          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary transition-colors z-10"
         >
-          {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
+          {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
         </button>
       )}
     </div>
@@ -119,37 +119,37 @@ const SignupForm = ({ onSwitchToLogin }) => {
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -20, opacity: 0 }}
             transition={{ duration: 0.4, ease: "easeInOut" }}
-            className="w-full max-w-88 p-6 lg:p-8 bg-white/40 backdrop-blur-xl border border-white/80 shadow-2xl rounded-[2.5rem]"
+            className="w-full max-w-88 p-6 lg:p-8 bg-surface/85 backdrop-blur-xl border border-border-subtle shadow-2xl rounded-[2.5rem]"
           >
             <header className="mb-6 text-left">
-              <div className="w-9 h-9 bg-orange-500 rounded-lg flex items-center justify-center mb-3 shadow-lg shadow-orange-200">
-                <Zap className="text-white" size={20} />
+              <div className="w-10 h-10 bg-accent text-accent-fg rounded-xl flex items-center justify-center mb-3 shadow-md shadow-accent/20">
+                <Zap size={22} />
               </div>
-              <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+              <h1 className="text-2xl font-black text-text-primary tracking-tight">
                 Create Node
               </h1>
-              <p className="text-slate-500 text-[13px] font-medium leading-tight">
+              <p className="text-text-muted text-[13px] font-medium leading-tight mt-1">
                 Join the orchestration network.
               </p>
             </header>
 
-            <form className="space-y-3" onSubmit={handleRegisterSubmit}>
+            <form className="space-y-3.5" onSubmit={handleRegisterSubmit}>
               <SignupFormInput
-                icon={<User size={14} />}
+                icon={<User size={15} />}
                 label="Alias"
                 placeholder="Nexus_01"
                 value={signupForm.alias}
                 onChange={(e) => setSignupField("alias", e.target.value)}
               />
               <SignupFormInput
-                icon={<Mail size={14} />}
+                icon={<Mail size={15} />}
                 label="Neural Mail"
                 placeholder="hello@nexus.ai"
                 value={signupForm.email}
                 onChange={(e) => setSignupField("email", e.target.value)}
               />
               <SignupFormInput
-                icon={<Lock size={14} />}
+                icon={<Lock size={15} />}
                 label="Master Key"
                 placeholder="••••••••"
                 type={signupShowPass ? "text" : "password"}
@@ -161,7 +161,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
               />
               <GlassButton
                 type="submit"
-                className="w-full py-3 bg-linear-to-r from-rose-600 to-orange-500 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-2 shadow-lg mt-4 group"
+                className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all shadow-md shadow-accent/20 mt-4 group cursor-pointer"
               >
                 {loading ? "Sending Code..." : "Register"}{" "}
                 <Zap
@@ -170,17 +170,17 @@ const SignupForm = ({ onSwitchToLogin }) => {
                 />
               </GlassButton>
               {error ? (
-                <p className="text-xs text-rose-600 font-semibold">{error}</p>
+                <p className="text-xs text-rose-500 font-semibold">{error}</p>
               ) : null}
             </form>
 
-            <div className="mt-6 pt-5 border-t border-slate-200/50 flex flex-col items-center">
+            <div className="mt-6 pt-5 border-t border-border-subtle flex flex-col items-center">
               <button
                 onClick={onSwitchToLogin}
-                className="group text-slate-400 font-bold text-[10px] uppercase tracking-widest"
+                className="group text-text-muted font-bold text-[10px] uppercase tracking-widest cursor-pointer"
               >
                 Existing User?{" "}
-                <span className="text-orange-600 group-hover:underline ml-1">
+                <span className="text-accent group-hover:underline ml-1">
                   Resume
                 </span>
               </button>
@@ -193,22 +193,22 @@ const SignupForm = ({ onSwitchToLogin }) => {
             animate={{ x: 0, opacity: 1 }}
             exit={{ x: -20, opacity: 0 }}
             transition={{ duration: 0.4, ease: "easeInOut" }}
-            className="w-full max-w-88 p-6 lg:p-8 bg-white/40 backdrop-blur-xl border border-white/80 shadow-2xl rounded-[2.5rem]"
+            className="w-full max-w-88 p-6 lg:p-8 bg-surface/85 backdrop-blur-xl border border-border-subtle shadow-2xl rounded-[2.5rem]"
           >
             <header className="mb-6 text-left">
               <button
                 onClick={() => setSignupStep("register")}
-                className="flex items-center gap-1 text-[10px] font-bold text-slate-400 uppercase hover:text-rose-600 mb-2 transition-colors"
+                className="flex items-center gap-1 text-[10px] font-bold text-text-muted uppercase hover:text-accent mb-2 transition-colors cursor-pointer"
               >
                 <ChevronLeft size={12} /> Back
               </button>
-              <div className="w-9 h-9 bg-rose-600 rounded-lg flex items-center justify-center mb-3 shadow-lg shadow-rose-100">
-                <ShieldCheck className="text-white" size={20} />
+              <div className="w-10 h-10 bg-accent text-accent-fg rounded-xl flex items-center justify-center mb-3 shadow-md shadow-accent/20">
+                <ShieldCheck size={22} />
               </div>
-              <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+              <h1 className="text-2xl font-black text-text-primary tracking-tight">
                 Verify Identity
               </h1>
-              <p className="text-slate-500 text-[13px] font-medium leading-tight">
+              <p className="text-text-muted text-[13px] font-medium leading-tight mt-1">
                 A neural code was sent to {signupForm.email || "your mail"}.
               </p>
             </header>
@@ -226,13 +226,13 @@ const SignupForm = ({ onSwitchToLogin }) => {
                     value={val}
                     onChange={(e) => onCodeChange(i, e.target.value)}
                     onKeyDown={(e) => onCodeKeyDown(i, e)}
-                    className="w-full h-12 text-center text-lg font-bold bg-white/60 border border-slate-200 rounded-xl focus:border-rose-600 focus:ring-4 focus:ring-rose-500/5 outline-none transition-all"
+                    className="w-full h-12 text-center text-lg font-bold bg-surface-elevated text-text-primary border border-border-subtle rounded-xl focus:border-accent focus:ring-2 focus:ring-accent-soft outline-none transition-all"
                   />
                 ))}
               </div>
               <GlassButton
                 type="submit"
-                className="w-full py-3 bg-slate-900 text-white rounded-lg text-sm font-bold flex items-center justify-center gap-2 shadow-lg group"
+                className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all shadow-md shadow-accent/20 group cursor-pointer"
               >
                 {loading ? "Authorizing..." : "Authorize Node"}{" "}
                 <CheckCircle2
@@ -241,14 +241,14 @@ const SignupForm = ({ onSwitchToLogin }) => {
                 />
               </GlassButton>
               {error ? (
-                <p className="text-xs text-rose-600 font-semibold">{error}</p>
+                <p className="text-xs text-rose-500 font-semibold">{error}</p>
               ) : null}
             </form>
 
-            <div className="mt-6 pt-5 border-t border-slate-200/50 flex flex-col items-center">
-              <p className="text-slate-400 font-bold text-[10px] uppercase tracking-widest">
+            <div className="mt-6 pt-5 border-t border-border-subtle flex flex-col items-center">
+              <p className="text-text-muted font-bold text-[10px] uppercase tracking-widest">
                 Didn&apos;t receive code?{" "}
-                <button className="text-rose-600 hover:underline ml-1">
+                <button className="text-accent hover:underline ml-1 cursor-pointer">
                   Resend
                 </button>
               </p>
