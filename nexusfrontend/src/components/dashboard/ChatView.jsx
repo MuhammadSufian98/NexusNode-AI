@@ -358,7 +358,7 @@ const CustomCitationsAccordion = ({ citations, onSelectCitation }) => {
 };
 
 // -------------------------------------------------------------
-// MESSAGE BUBBLE COMPONENT
+// MESSAGE BUBBLE COMPONENT (CLAUDE / CHATGPT EDITORIAL STYLE)
 // -------------------------------------------------------------
 const MessageBubble = React.memo(
   ({
@@ -373,200 +373,213 @@ const MessageBubble = React.memo(
     isStreamingMessage = false,
   }) => {
     const isUser = msg.role === "user";
+    const [copied, setCopied] = useState(false);
 
     const normalizedContent = useMemo(() => {
       return normalizeMessageContent(msg.content);
     }, [msg.content]);
 
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: "easeOut" }}
-        className={`flex gap-3 w-full ${isUser ? "flex-row-reverse" : "flex-row"}`}
-      >
-        {/* Avatar Shield */}
-        <div
-          className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 border ${
-            isUser
-              ? "bg-slate-900 border-slate-800 text-white"
-              : "bg-accent-soft border-accent/25 text-accent"
-          }`}
+    const handleCopy = async () => {
+      try {
+        await navigator.clipboard.writeText(msg.content);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      } catch (err) {
+        console.error("Failed to copy message:", err);
+      }
+    };
+
+    if (isUser) {
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          className="flex justify-end w-full"
         >
-          {isUser ? <User size={13} /> : <Bot size={13} />}
-        </div>
-
-        {/* Message Content Container */}
-        <div
-          className={`flex flex-col gap-1 max-w-[92%] sm:max-w-[85%] ${
-            isUser ? "items-end" : "items-start"
-          }`}
-        >
-          {isUser && editingMessageId === msg.id ? (
-            <div className="flex flex-col gap-2 w-full min-w-[280px]">
-              <textarea
-                value={editingText}
-                onChange={(e) => setEditingText(e.target.value)}
-                className="w-full text-xs p-3 bg-surface border border-border-subtle focus:border-accent rounded-xl focus:outline-none focus:ring-2 focus:ring-accent/10 font-medium text-text-primary resize-none"
-                rows={3}
-              />
-              <div className="flex items-center justify-end gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setEditingMessageId(null)}
-                  className="px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text-primary rounded-lg hover:bg-surface-elevated transition-colors duration-150 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!editingText.trim()) return;
-                    await editMessagePrompt(msg.id, editingText);
-                    setEditingMessageId(null);
-                  }}
-                  className="px-3 py-1 text-[11px] font-bold text-white bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] rounded-lg hover:opacity-95 transition-opacity cursor-pointer active:scale-[0.98]"
-                >
-                  Regenerate
-                </button>
+          <div className="flex flex-col items-end gap-1.5 max-w-[85%] sm:max-w-[75%]">
+            {editingMessageId === msg.id ? (
+              <div className="flex flex-col gap-2 w-full min-w-[280px]">
+                <textarea
+                  value={editingText}
+                  onChange={(e) => setEditingText(e.target.value)}
+                  className="w-full text-sm p-3 bg-surface border border-border-subtle focus:border-accent rounded-xl focus:outline-none font-medium text-text-primary resize-none"
+                  rows={3}
+                />
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMessageId(null)}
+                    className="px-2.5 py-1 text-xs font-semibold text-text-muted hover:text-text-primary rounded-lg hover:bg-surface-elevated transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!editingText.trim()) return;
+                      await editMessagePrompt(msg.id, editingText);
+                      setEditingMessageId(null);
+                    }}
+                    className="px-3 py-1 text-xs font-semibold text-accent-fg bg-accent rounded-lg hover:opacity-95 transition-opacity cursor-pointer active:scale-[0.98]"
+                  >
+                    Update
+                  </button>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="relative group/msg">
-              <div
-                className={`p-4 sm:p-5 rounded-2xl relative ${
-                  isUser
-                    ? "bg-user-bubble text-text-primary rounded-tr-xs border border-border-subtle font-medium"
-                    : "bg-assistant-bubble text-text-primary rounded-tl-xs border border-border-subtle"
-                }`}
-              >
-                {isUser ? (
-                  <p className="whitespace-pre-wrap select-text text-[15px] leading-[1.68]">
-                    {msg.content}
-                  </p>
-                ) : (
-                  <div className="prose prose-sm max-w-none text-text-primary select-text space-y-3.5">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm, remarkMath]}
-                      rehypePlugins={
-                        isStreamingMessage
-                          ? [rehypeKatex]
-                          : [rehypeKatex, rehypeHighlight]
-                      }
-                      components={{
-                        code: CustomCodeBlock,
-                        a: ({ node, href, children, ...props }) => {
-                          if (href && href.startsWith("#citation-")) {
-                            const citNum = parseInt(href.replace("#citation-", ""), 10);
-                            return (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  onSelectCitationBadge &&
-                                    onSelectCitationBadge(citNum, msg);
-                                }}
-                                className="inline-flex items-center justify-center px-1.5 py-0.2 mx-0.5 text-[10px] font-mono font-bold rounded-md ios-glass-pill transition-all duration-150 active:scale-95 cursor-pointer align-baseline select-none shadow-2xs group/pill"
-                                title={`Inspect citation [${citNum}]`}
-                              >
-                                <span className="group-hover/pill:underline">[{citNum}]</span>
-                              </button>
-                            );
-                          }
-                          return (
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-accent underline hover:opacity-85 font-medium transition-opacity"
-                              {...props}
-                            >
-                              {children}
-                            </a>
-                          );
-                        },
-                        h1: ({ node, ...props }) => (
-                          <h1 className="text-xl font-bold tracking-tight text-text-primary mt-5 mb-2" {...props} />
-                        ),
-                        h2: ({ node, ...props }) => (
-                          <h2 className="text-lg font-bold tracking-tight text-text-primary mt-4 mb-2" {...props} />
-                        ),
-                        h3: ({ node, ...props }) => (
-                          <h3 className="text-base font-bold tracking-tight text-text-primary mt-3 mb-1.5" {...props} />
-                        ),
-                        p: ({ node, ...props }) => (
-                          <p
-                            className="text-[15px] leading-[1.68] font-normal mb-3.5 last:mb-0 text-text-primary"
-                            {...props}
-                          />
-                        ),
-                        ul: ({ node, ...props }) => (
-                          <ul
-                            className="list-disc pl-5 mb-3.5 space-y-1.5 text-[15px] leading-[1.68] text-text-primary"
-                            {...props}
-                          />
-                        ),
-                        ol: ({ node, ...props }) => (
-                          <ol
-                            className="list-decimal pl-5 mb-3.5 space-y-1.5 text-[15px] leading-[1.68] text-text-primary"
-                            {...props}
-                          />
-                        ),
-                        li: ({ node, ...props }) => (
-                          <li className="leading-[1.68]" {...props} />
-                        ),
-                        strong: ({ node, ...props }) => (
-                          <strong className="font-bold text-text-primary" {...props} />
-                        ),
-                        table: ({ node, ...props }) => (
-                          <div className="overflow-x-auto rounded-xl border border-border-subtle my-3.5">
-                            <table className="min-w-full text-xs text-text-primary divide-y divide-border-subtle" {...props} />
-                          </div>
-                        ),
-                        th: ({ node, ...props }) => (
-                          <th className="px-3 py-2 text-left font-bold bg-surface-elevated text-text-primary" {...props} />
-                        ),
-                        td: ({ node, ...props }) => (
-                          <td className="px-3 py-2 border-t border-border-subtle text-text-secondary" {...props} />
-                        ),
-                        blockquote: ({ node, ...props }) => (
-                          <blockquote className="border-l-3 border-accent pl-3 italic text-text-muted my-3 text-[14px]" {...props} />
-                        ),
-                      }}
-                    >
-                      {normalizedContent}
-                    </ReactMarkdown>
+            ) : (
+              <div className="group/user-msg relative">
+                <div className="bg-surface-elevated text-text-primary rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.65] border border-border-subtle/50 select-text whitespace-pre-wrap font-normal">
+                  {msg.content}
+                </div>
 
-                    {msg.citations && msg.citations.length > 0 && (
-                      <CustomCitationsAccordion
-                        citations={msg.citations}
-                        onSelectCitation={onSelectCitation}
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Edit Trigger for User Messages */}
-              {isUser && !editingMessageId && (
+                {/* Edit trigger on hover */}
                 <button
                   type="button"
                   onClick={() => {
                     setEditingMessageId(msg.id);
                     setEditingText(msg.content);
                   }}
-                  className="opacity-0 group-hover/msg:opacity-100 transition-opacity duration-150 absolute -left-7 top-2 text-text-muted hover:text-accent p-1 hover:bg-surface-elevated rounded-md cursor-pointer"
+                  className="opacity-0 group-hover/user-msg:opacity-100 transition-opacity duration-150 absolute -left-7 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-primary rounded-md cursor-pointer"
                   title="Edit prompt"
                 >
-                  <Edit3 size={12} />
+                  <Edit3 size={13} />
                 </button>
-              )}
-            </div>
+              </div>
+            )}
+          </div>
+        </motion.div>
+      );
+    }
+
+    // Assistant Response: Clean, borderless editorial prose directly on canvas
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        className="flex gap-3.5 w-full text-text-primary group/assistant"
+      >
+        {/* Subtle Bot Icon Indicator */}
+        <div className="w-7 h-7 rounded-lg bg-surface border border-border-subtle flex items-center justify-center text-accent shrink-0 mt-0.5 shadow-2xs">
+          <Bot size={14} />
+        </div>
+
+        <div className="flex-1 min-w-0 space-y-3">
+          {/* Prose Content (Borderless Editorial Markdown) */}
+          <div className="prose prose-sm max-w-none text-text-primary select-text">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkMath]}
+              rehypePlugins={
+                isStreamingMessage
+                  ? [rehypeKatex]
+                  : [rehypeKatex, rehypeHighlight]
+              }
+              components={{
+                code: CustomCodeBlock,
+                a: ({ node, href, children, ...props }) => {
+                  if (href && href.startsWith("#citation-")) {
+                    const citNum = parseInt(href.replace("#citation-", ""), 10);
+                    return (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onSelectCitationBadge &&
+                            onSelectCitationBadge(citNum, msg);
+                        }}
+                        className="inline-flex items-center justify-center px-1.5 py-0.5 mx-0.5 text-[11px] font-mono font-semibold rounded-md bg-accent-soft text-accent border border-accent/20 hover:border-accent/40 transition-colors cursor-pointer align-baseline select-none"
+                        title={`Inspect citation [${citNum}]`}
+                      >
+                        <span>[{citNum}]</span>
+                      </button>
+                    );
+                  }
+                  return (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-accent underline hover:opacity-85 font-medium transition-opacity"
+                      {...props}
+                    >
+                      {children}
+                    </a>
+                  );
+                },
+                h1: ({ node, ...props }) => (
+                  <h1 className="text-xl font-bold tracking-tight text-text-primary mt-6 mb-2" {...props} />
+                ),
+                h2: ({ node, ...props }) => (
+                  <h2 className="text-lg font-bold tracking-tight text-text-primary mt-5 mb-2" {...props} />
+                ),
+                h3: ({ node, ...props }) => (
+                  <h3 className="text-base font-semibold tracking-tight text-text-primary mt-4 mb-1.5" {...props} />
+                ),
+                p: ({ node, ...props }) => (
+                  <p
+                    className="text-[15px] leading-[1.7] font-normal mb-3.5 last:mb-0 text-text-primary"
+                    {...props}
+                  />
+                ),
+                ul: ({ node, ...props }) => (
+                  <ul
+                    className="list-disc pl-5 mb-3.5 space-y-1.5 text-[15px] leading-[1.7] text-text-primary"
+                    {...props}
+                  />
+                ),
+                ol: ({ node, ...props }) => (
+                  <ol
+                    className="list-decimal pl-5 mb-3.5 space-y-1.5 text-[15px] leading-[1.7] text-text-primary"
+                    {...props}
+                  />
+                ),
+                li: ({ node, ...props }) => (
+                  <li className="leading-[1.7]" {...props} />
+                ),
+                strong: ({ node, ...props }) => (
+                  <strong className="font-semibold text-text-primary" {...props} />
+                ),
+                table: ({ node, ...props }) => (
+                  <div className="overflow-x-auto rounded-lg border border-border-subtle my-3">
+                    <table className="min-w-full text-xs text-text-primary divide-y divide-border-subtle" {...props} />
+                  </div>
+                ),
+                th: ({ node, ...props }) => (
+                  <th className="px-3 py-2 text-left font-semibold bg-surface-elevated text-text-primary" {...props} />
+                ),
+                td: ({ node, ...props }) => (
+                  <td className="px-3 py-2 border-t border-border-subtle text-text-secondary" {...props} />
+                ),
+                blockquote: ({ node, ...props }) => (
+                  <blockquote className="border-l-2 border-accent/50 pl-3.5 italic text-text-secondary my-3 text-[14px]" {...props} />
+                ),
+              }}
+            >
+              {normalizedContent}
+            </ReactMarkdown>
+          </div>
+
+          {/* Citations Excerpts Accordion */}
+          {msg.citations && msg.citations.length > 0 && (
+            <CustomCitationsAccordion
+              citations={msg.citations}
+              onSelectCitation={onSelectCitation}
+            />
           )}
 
-          {/* Time & Edited Badges */}
-          <div className="flex items-center gap-1.5 px-1">
+          {/* Response Actions Bar */}
+          <div className="flex items-center gap-2 pt-0.5 text-text-muted">
+            <button
+              type="button"
+              onClick={handleCopy}
+              className="p-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+              title="Copy answer"
+              aria-label="Copy answer"
+            >
+              {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+            </button>
             <span className="font-mono text-[9px] text-text-muted">
               {msg.createdAt
                 ? new Date(msg.createdAt).toLocaleTimeString([], {
@@ -575,11 +588,6 @@ const MessageBubble = React.memo(
                   })
                 : "Just now"}
             </span>
-            {msg.isEdited && (
-              <span className="font-mono text-[8px] font-semibold text-accent uppercase">
-                • Edited
-              </span>
-            )}
           </div>
         </div>
       </motion.div>
@@ -1377,17 +1385,21 @@ export function ChatView() {
             )}
           </AnimatePresence>
 
-          {/* Prompt Command Composer */}
-          <div className="p-3 sm:p-4 border-t border-border-subtle bg-surface/90 shrink-0">
-            <div className="max-w-3xl mx-auto w-full px-1 sm:px-3 flex flex-col gap-1.5">
-              <div className="relative flex items-center bg-surface-elevated border border-border-subtle rounded-2xl focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-all duration-150 p-1.5">
+          {/* Prompt Command Composer (Floating Flat Surface) */}
+          <div className="p-3 sm:p-4 border-t border-border-subtle bg-canvas shrink-0">
+            <div
+              className={`${
+                isSplitPreviewActive ? "w-full" : "max-w-3xl mx-auto"
+              } w-full flex flex-col gap-2`}
+            >
+              <div className="relative flex items-end bg-surface border border-border-subtle rounded-2xl shadow-xs focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/10 transition-all p-2 gap-2">
                 <textarea
                   ref={textareaRef}
                   value={inputValue}
                   onChange={(e) => {
                     setInputValue(e.target.value);
                     e.target.style.height = "auto";
-                    e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
                   }}
                   onKeyDown={handleKeyDown}
                   disabled={!selectedDocument || isProcessing}
@@ -1397,19 +1409,19 @@ export function ChatView() {
                       : "Select a document in the vault to begin..."
                   }
                   rows={1}
-                  className="w-full bg-transparent px-3 py-1.5 text-xs sm:text-[13px] font-medium text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-32 disabled:opacity-50"
+                  className="w-full bg-transparent px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-36 disabled:opacity-50 leading-relaxed font-normal"
                 />
 
-                <div className="flex items-center gap-1 shrink-0 pr-1">
+                <div className="flex items-center gap-1.5 shrink-0 pb-1 pr-1">
                   {isProcessing ? (
                     <button
                       type="button"
                       onClick={cancelGeneration}
-                      className="p-2 bg-accent-soft hover:bg-accent-soft/80 text-accent rounded-xl transition-colors duration-150 cursor-pointer active:scale-[0.98]"
-                      title="Cancel Generation"
+                      className="w-8 h-8 rounded-full bg-accent-soft hover:bg-accent-soft/80 text-accent flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                      title="Stop generating"
                       aria-label="Stop generating response"
                     >
-                      <StopCircle size={15} />
+                      <StopCircle size={16} />
                     </button>
                   ) : (
                     <button
@@ -1420,21 +1432,21 @@ export function ChatView() {
                         !selectedDocument ||
                         selectedDocument.status !== "ready"
                       }
-                      className="p-2 bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] hover:opacity-95 text-white rounded-xl disabled:opacity-30 disabled:pointer-events-none transition-all duration-150 cursor-pointer active:scale-[0.98]"
-                      title="Send Prompt"
+                      className="w-8 h-8 rounded-full bg-accent text-accent-fg flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer active:scale-95 shadow-xs"
+                      title="Send message"
                       aria-label="Send message"
                     >
-                      <ArrowUp size={15} />
+                      <ArrowUp size={16} strokeWidth={2.4} />
                     </button>
                   )}
                 </div>
               </div>
 
               {/* Composer Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[9px] text-text-muted px-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-text-muted px-2">
                 <div className="flex items-center gap-1">
                   <span>Press</span>
-                  <kbd className="px-1 py-0.2 bg-surface border border-border-subtle rounded text-text-secondary">
+                  <kbd className="px-1.5 py-0.2 bg-surface border border-border-subtle rounded text-text-secondary text-[9px]">
                     ↵ Enter
                   </kbd>
                   <span>to send</span>
@@ -1453,14 +1465,14 @@ export function ChatView() {
                     </button>
                   ) : (
                     <div
-                      className={`inline-flex items-center gap-2 px-2 py-0.5 rounded-full border font-mono text-[11px] tabular-nums transition-colors ${
+                      className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full border font-mono text-[11px] tabular-nums transition-colors ${
                         isNearLimit
                           ? "text-amber-500 bg-amber-500/10 border-amber-500/20"
-                          : "text-text-muted bg-surface/60 border-border-subtle"
+                          : "text-text-muted bg-surface border-border-subtle"
                       }`}
                       title={`${tokensUsed.toLocaleString()} / ${tokensLimit.toLocaleString()} monthly AI tokens used (${tokenPercent}%)`}
                     >
-                      <div className="w-8 h-1.5 rounded-full bg-border-subtle/80 overflow-hidden shrink-0">
+                      <div className="w-8 h-1.5 rounded-full bg-border-subtle overflow-hidden shrink-0">
                         <div
                           className={`h-full rounded-full transition-all duration-300 ${
                             isNearLimit ? "bg-amber-500" : "bg-accent"
@@ -1476,7 +1488,7 @@ export function ChatView() {
                     </div>
                   )}
 
-                  <span>RAG Engine: 512-dim Grounded</span>
+                  <span className="hidden sm:inline">RAG: 512-dim Grounded</span>
                 </div>
               </div>
             </div>

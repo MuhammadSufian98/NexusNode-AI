@@ -87,10 +87,10 @@ const DocumentCard = React.memo(function DocumentCard({
           onOpenPdf(doc);
         }
       }}
-      className={`liquid-glass-card border rounded-2xl p-3.5 flex flex-col justify-between transition-colors group relative min-h-[178px] ${
+      className={`border rounded-xl p-3.5 flex flex-col justify-between transition-colors group relative min-h-[178px] shadow-xs ${
         isFailed
           ? "border-rose-500/30 bg-rose-500/10"
-          : "border-border-subtle bg-surface hover:border-border-subtle hover:shadow-xs cursor-pointer"
+          : "border-border-subtle bg-surface hover:bg-surface-elevated/40 hover:border-border-subtle cursor-pointer"
       }`}
     >
       <div>

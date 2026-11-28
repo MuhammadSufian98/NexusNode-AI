@@ -398,7 +398,7 @@ export function ProfileView() {
             {/* ----------------------------------------------------- */}
             <form
               onSubmit={handleSaveProfile}
-              className="liquid-glass-stage rounded-3xl p-5 sm:p-7 shadow-xl space-y-5 transition-[transform,opacity,colors] duration-200"
+              className="bg-surface border border-border-subtle rounded-xl p-5 sm:p-6 shadow-xs space-y-5 transition-[transform,opacity,colors] duration-200"
             >
               {/* Header */}
               <div className="flex items-center justify-between border-b border-border-subtle pb-4">
@@ -701,7 +701,7 @@ export function ProfileView() {
             {/* ----------------------------------------------------- */}
             <form
               onSubmit={handleChangePassword}
-              className="liquid-glass-stage rounded-3xl p-5 sm:p-7 shadow-xl space-y-4 transition-[transform,opacity,colors] duration-200"
+              className="bg-surface border border-border-subtle rounded-xl p-5 sm:p-6 shadow-xs space-y-4 transition-[transform,opacity,colors] duration-200"
             >
               {/* Header */}
               <div className="flex items-center justify-between border-b border-border-subtle pb-3.5">
@@ -899,7 +899,7 @@ export function ProfileView() {
                 <button
                   type="submit"
                   disabled={isSubmittingPassword}
-                  className="liquid-glass-button flex items-center gap-2 px-5 py-2.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-primary text-xs font-bold rounded-xl active:scale-[0.98] transition-transform duration-100 ease-out cursor-pointer shadow-xs disabled:opacity-50"
+                  className="flex items-center gap-2 px-5 py-2.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-primary text-xs font-semibold rounded-lg active:scale-[0.98] transition-all cursor-pointer shadow-xs disabled:opacity-50"
                 >
                   {isSubmittingPassword ? (
                     <>

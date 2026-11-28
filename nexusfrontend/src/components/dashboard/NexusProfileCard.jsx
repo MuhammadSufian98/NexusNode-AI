@@ -338,52 +338,34 @@ ID: @${email.split("@")[0]}`;
             transformStyle: "preserve-3d",
             willChange: "transform",
           }}
-          className="relative w-full max-w-[370px] rounded-[28px] p-3 liquid-glass-stage shadow-xl overflow-hidden select-none transition-shadow duration-300 hover:shadow-2xl"
+          className="relative w-full max-w-[370px] rounded-2xl p-3 bg-surface border border-border-subtle shadow-md overflow-hidden select-none transition-shadow duration-300 hover:shadow-lg"
         >
           {/* ========================================================= */}
-          {/* 1. TOP BANNER GRADIENT MESH                               */}
+          {/* 1. TOP BANNER TONAL HEADER WITH DOT PATTERN               */}
           {/* ========================================================= */}
           <div
-            style={{
-              background:
-                "linear-gradient(135deg, var(--color-accent-secondary), var(--color-accent))",
-            }}
-            className="relative h-32 w-full rounded-[20px] overflow-hidden p-3.5 flex flex-col justify-between shadow-inner"
+            className="relative h-32 w-full rounded-xl overflow-hidden p-3.5 flex flex-col justify-between bg-surface-elevated border border-border-subtle"
           >
-            {/* Subtle Geometric Mesh Contour Lines */}
-            <svg
-              className="absolute inset-0 w-full h-full opacity-20 pointer-events-none"
-              viewBox="0 0 400 160"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-            >
-              <path
-                d="M-50 40C50 120 180 -20 280 60C380 140 450 40 500 80"
-                stroke="white"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-              <path
-                d="M-40 90C70 160 160 30 260 110C360 190 440 90 490 120"
-                stroke="white"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeDasharray="4 6"
-              />
-              <circle cx="310" cy="40" r="38" stroke="white" strokeWidth="1.5" />
-            </svg>
+            {/* Subtle Geometric Dot Pattern */}
+            <div
+              className="absolute inset-0 opacity-[0.06] pointer-events-none"
+              style={{
+                backgroundImage: "radial-gradient(currentColor 1px, transparent 1px)",
+                backgroundSize: "16px 16px",
+              }}
+            />
 
             {/* Top Bar Header inside Banner */}
             <div className="relative z-10 flex items-center justify-between">
-              <span className="font-mono text-[10px] font-extrabold tracking-wider text-white/95 uppercase bg-black/25 backdrop-blur-xs px-2.5 py-1 rounded-full border border-white/20 shadow-xs">
+              <span className="font-mono text-[10px] font-bold tracking-wider text-text-primary uppercase bg-surface px-2.5 py-1 rounded-md border border-border-subtle shadow-2xs">
                 NexusNode ID
               </span>
 
               {/* Corner Circular Capacity Ring & Status */}
               <div className="flex items-center gap-1.5">
-                <div className="hidden xs:flex items-center gap-1 bg-black/30 backdrop-blur-xs px-2 py-0.5 rounded-full border border-white/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="font-mono text-[9px] font-bold text-white tracking-wide">
+                <div className="hidden xs:flex items-center gap-1 bg-surface px-2 py-0.5 rounded-md border border-border-subtle">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span className="font-mono text-[9px] font-bold text-text-secondary tracking-wide">
                     Verified
                   </span>
                 </div>
@@ -397,21 +379,21 @@ ID: @${email.split("@")[0]}`;
                     width="44"
                     height="44"
                     viewBox="0 0 44 44"
-                    className="w-[44px] h-[44px] -rotate-90 drop-shadow-xs"
+                    className="w-[44px] h-[44px] -rotate-90"
                   >
                     <circle
                       cx="22"
                       cy="22"
                       r={radius}
-                      stroke="rgba(255, 255, 255, 0.22)"
+                      stroke="var(--color-border-subtle)"
                       strokeWidth="3.2"
-                      fill="rgba(0, 0, 0, 0.25)"
+                      fill="var(--color-surface)"
                     />
                     <circle
                       cx="22"
                       cy="22"
                       r={radius}
-                      stroke="white"
+                      stroke="var(--color-accent)"
                       strokeWidth="3.2"
                       strokeDasharray={circumference}
                       strokeDashoffset={strokeDashoffset}
@@ -420,7 +402,7 @@ ID: @${email.split("@")[0]}`;
                       className="transition-all duration-500 ease-out"
                     />
                   </svg>
-                  <span className="absolute font-mono text-[11px] font-bold text-white tabular-nums drop-shadow-xs pointer-events-none">
+                  <span className="absolute font-mono text-[11px] font-bold text-text-primary tabular-nums pointer-events-none">
                     {overallUsagePercent}%
                   </span>
 
@@ -429,15 +411,15 @@ ID: @${email.split("@")[0]}`;
                     <InfoTooltip
                       text={`${quota.plan || "Standard Plan"} • Cloud Storage: ${quota.storage?.usedMB ?? 18.4} MB / ${quota.storage?.limitMB ?? 50} MB (${storagePercent}%) • AI Tokens: ${((quota.tokens?.used ?? 42500) / 1000).toFixed(1)}k / ${((quota.tokens?.limit ?? 100000) / 1000).toFixed(0)}k (${tokensPercent}%)`}
                       side="bottom"
-                      className="!ml-0 text-white/80 hover:text-white"
+                      className="!ml-0 text-text-muted hover:text-text-primary"
                     />
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Metallic Watermark Pattern */}
-            <div className="relative z-10 flex items-center justify-between text-white/80 font-mono text-[9px]">
+            {/* Watermark Pattern */}
+            <div className="relative z-10 flex items-center justify-between text-text-muted font-mono text-[9px]">
               <span>SOVEREIGN VAULT</span>
               <span>2026 EDITION</span>
             </div>
@@ -449,7 +431,7 @@ ID: @${email.split("@")[0]}`;
           <div className="-mt-10 px-3 flex items-end justify-between relative z-10">
             {/* 76px Circular Avatar with Ring */}
             <div className="relative group shrink-0">
-              <div className="relative w-[76px] h-[76px] rounded-full ring-4 ring-surface shadow-md overflow-hidden bg-accent-soft border border-border-subtle flex items-center justify-center text-accent">
+              <div className="relative w-[76px] h-[76px] rounded-full ring-4 ring-surface shadow-xs overflow-hidden bg-surface-elevated border border-border-subtle flex items-center justify-center text-accent">
                 {profile?.avatarUrl ? (
                   <Image
                     src={profile.avatarUrl}
@@ -460,7 +442,7 @@ ID: @${email.split("@")[0]}`;
                     unoptimized
                   />
                 ) : (
-                  <span className="text-xl font-black font-sans text-text-primary tracking-tight">
+                  <span className="text-xl font-bold font-sans text-text-primary tracking-tight">
                     {initials}
                   </span>
                 )}
@@ -471,7 +453,7 @@ ID: @${email.split("@")[0]}`;
                     type="button"
                     onClick={onUploadAvatarClick}
                     disabled={isUploadingAvatar}
-                    className="absolute inset-0 bg-black/45 backdrop-blur-2xs opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white cursor-pointer"
+                    className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white cursor-pointer"
                     title="Change profile avatar"
                     aria-label="Change profile avatar"
                   >
@@ -486,9 +468,9 @@ ID: @${email.split("@")[0]}`;
             </div>
 
             {/* Floating Right-Aligned Domain Role Badge */}
-            <div className="rounded-full liquid-glass-card px-3.5 py-1.5 shadow-xs flex items-center gap-1.5 mb-1">
+            <div className="rounded-full bg-surface border border-border-subtle px-3.5 py-1.5 shadow-2xs flex items-center gap-1.5 mb-1">
               <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-              <span className="text-xs font-bold text-text-primary tracking-tight">
+              <span className="text-xs font-semibold text-text-primary tracking-tight">
                 {domainRole}
               </span>
             </div>
@@ -512,7 +494,7 @@ ID: @${email.split("@")[0]}`;
           {/* ========================================================= */}
           {/* 4. 3-COLUMN ACCOUNT STATS PILL BOX                        */}
           {/* ========================================================= */}
-          <div className="mx-1 mt-4.5 rounded-2xl liquid-glass-card py-3 px-2 grid grid-cols-3 divide-x divide-border-subtle text-center shadow-xs">
+          <div className="mx-1 mt-4.5 rounded-xl bg-surface-elevated border border-border-subtle py-3 px-2 grid grid-cols-3 divide-x divide-border-subtle text-center">
             {/* Stat 1: Documents */}
             <div className="px-1">
               <p className="font-mono text-sm sm:text-base font-bold text-text-primary tabular-nums leading-none">
@@ -554,7 +536,7 @@ ID: @${email.split("@")[0]}`;
             <button
               type="button"
               onClick={() => setIsShareModalOpen(true)}
-              className="flex-1 h-11 rounded-full bg-accent text-accent-fg font-bold text-xs sm:text-sm active:scale-[0.98] transition-transform duration-100 ease-out cursor-pointer flex items-center justify-center gap-2 shadow-md hover:opacity-95"
+              className="flex-1 h-10 rounded-lg bg-accent text-accent-fg font-medium text-xs sm:text-sm active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center gap-2 shadow-xs hover:opacity-95"
             >
               <Share2 size={14} />
               <span>Share Profile Card</span>
@@ -565,33 +547,17 @@ ID: @${email.split("@")[0]}`;
               type="button"
               onClick={handleDownloadCardPng}
               disabled={isExporting}
-              className="w-11 h-11 rounded-2xl liquid-glass-button flex items-center justify-center text-text-primary active:scale-[0.97] transition-all cursor-pointer shadow-xs disabled:opacity-50"
+              className="w-10 h-10 rounded-lg bg-surface hover:bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-primary active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
               title="Download Card PNG image"
               aria-label="Download Card PNG image"
             >
               {isExporting ? (
-                <Loader2 size={15} className="animate-spin text-accent" />
+                <Loader2 size={14} className="animate-spin text-accent" />
               ) : (
-                <Download size={15} />
+                <Download size={14} />
               )}
             </button>
           </div>
-
-          {/* ========================================================= */}
-          {/* 6. SPECULAR FOIL GLARE OVERLAY (Subtle Supercell Foil)    */}
-          {/* ========================================================= */}
-          <motion.div
-            style={{
-              background: useTransform(
-                [glareX, glareY],
-                ([gx, gy]) =>
-                  `radial-gradient(circle 280px at ${gx} ${gy}, rgba(255,255,255,0.18), transparent 70%)`
-              ),
-              opacity: isHovered ? 1 : 0,
-            }}
-            transition={{ duration: 0.25 }}
-            className="absolute inset-0 pointer-events-none rounded-[28px] overflow-hidden"
-          />
         </motion.div>
       </div>
 

@@ -266,7 +266,7 @@ export function SettingsView() {
                 className="space-y-5"
               >
                 {/* Dedicated Usage & Account Limits Section */}
-                <div className="liquid-glass-card rounded-2xl p-6 space-y-5 border border-border-subtle">
+                <div className="bg-surface rounded-xl p-5 sm:p-6 space-y-5 border border-border-subtle shadow-xs">
                   {/* Section Header */}
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border-subtle/60 pb-4">
                     <div className="space-y-1">
@@ -430,7 +430,7 @@ export function SettingsView() {
                 </div>
 
                 {/* Header Banner */}
-                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-1.5">
+                <div className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-1.5 shadow-xs">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-text-muted">
@@ -535,7 +535,7 @@ export function SettingsView() {
                 </div>
 
                 {/* API Key Vault Input Form */}
-                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-3">
+                <div className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-3 shadow-xs">
                   <div>
                     <div className="flex items-center justify-between">
                       <label className="text-xs font-bold text-text-primary">
@@ -586,7 +586,7 @@ export function SettingsView() {
                       type="button"
                       onClick={handleSaveKey}
                       disabled={savingKey || !apiKey.trim()}
-                      className="liquid-glass-button flex items-center justify-center gap-1.5 px-4 py-2 bg-accent text-accent-fg hover:opacity-95 rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-40 disabled:pointer-events-none transition-colors cursor-pointer shrink-0 shadow-sm"
+                      className="flex items-center justify-center gap-1.5 px-4 py-2 bg-accent text-accent-fg hover:opacity-95 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0 shadow-xs"
                     >
                       {savingKey ? (
                         <>
@@ -618,7 +618,7 @@ export function SettingsView() {
                 className="space-y-4"
               >
                 {/* Header */}
-                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-border-subtle space-y-1">
+                <div className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-1 shadow-xs">
                   <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
                     Storage & Search Index Maintenance
                   </h3>
@@ -630,7 +630,7 @@ export function SettingsView() {
                 {/* Safe Actions Grid */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Action: Reindex */}
-                  <div className="p-4 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between gap-3">
+                  <div className="p-4 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-3 shadow-xs">
                     <div>
                       <div className="flex items-center gap-2 mb-1.5">
                         <div className="w-7 h-7 rounded-lg bg-surface-elevated flex items-center justify-center text-accent">
@@ -650,7 +650,7 @@ export function SettingsView() {
                       type="button"
                       onClick={handleReindex}
                       disabled={indexing}
-                      className="liquid-glass-button self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-xl text-xs font-semibold text-text-secondary hover:text-text-primary active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
+                      className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-lg text-xs font-medium text-text-primary active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
                     >
                       {indexing && (
                         <Loader2
@@ -665,7 +665,7 @@ export function SettingsView() {
                   </div>
 
                   {/* Action: Clear Logs */}
-                  <div className="p-4 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between gap-3">
+                  <div className="p-4 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-3 shadow-xs">
                     <div>
                       <div className="flex items-center gap-2 mb-1.5">
                         <div className="w-7 h-7 rounded-lg bg-surface-elevated flex items-center justify-center text-text-secondary">
@@ -685,7 +685,7 @@ export function SettingsView() {
                       type="button"
                       onClick={handleResetHistory}
                       disabled={resetting}
-                      className="liquid-glass-button self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-xl text-xs font-semibold text-text-secondary hover:text-text-primary active:scale-[0.98] transition-transform duration-100 ease-out disabled:opacity-50 transition-colors cursor-pointer"
+                      className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-lg text-xs font-medium text-text-primary active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
                     >
                       {resetting && (
                         <Loader2
@@ -699,7 +699,7 @@ export function SettingsView() {
                 </div>
 
                 {/* Danger Zone Card */}
-                <div className="p-4 sm:p-5 rounded-2xl liquid-glass-card border border-rose-500/30 bg-rose-500/5 space-y-3">
+                <div className="p-4 sm:p-5 rounded-xl border border-rose-500/25 bg-rose-500/5 space-y-3 shadow-xs">
                   <div className="flex items-center gap-2 text-rose-500">
                     <AlertTriangle size={16} />
                     <h4 className="text-xs font-extrabold uppercase tracking-wider">
@@ -714,7 +714,7 @@ export function SettingsView() {
                     <button
                       type="button"
                       onClick={() => setShowPurgePrompt(true)}
-                      className="liquid-glass-button px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-500 rounded-xl text-xs font-bold active:scale-[0.98] transition-transform duration-100 ease-out transition-colors cursor-pointer"
+                      className="px-3.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-500 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer"
                     >
                       Initiate Reset
                     </button>
@@ -775,7 +775,7 @@ export function SettingsView() {
                     Workspace & Theme Configuration
                   </h3>
                   <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
-                    Configure your high-precision RAG color preset, iOS frosted glass aesthetic, and system localization.
+                    Configure your workspace color preset, clean tonal appearance, and system localization.
                   </p>
                 </div>
 
@@ -787,7 +787,7 @@ export function SettingsView() {
                         Color Theme Preset
                       </label>
                       <p className="text-[11px] text-text-muted mt-0.5">
-                        Instantly recolors surfaces, citation badges, and brand glows.
+                        Instantly recolors surfaces, citation badges, and brand highlights.
                       </p>
                     </div>
                   </div>
@@ -795,25 +795,22 @@ export function SettingsView() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     {[
                       {
-                        key: "glacierCobalt",
-                        name: "Glacier Cobalt",
-                        desc: "High-trust precision & technical focus",
-                        gradient: "from-blue-600 to-sky-400",
-                        dot: "#3B82F6",
+                        key: "slateIndigo",
+                        name: "Slate Indigo",
+                        desc: "Claude & Gemini precision blue with daylight neutrality",
+                        dot: currentMode === "dark" ? "#60A5FA" : "#2563EB",
                       },
                       {
-                        key: "arcticEmerald",
-                        name: "Arctic Emerald",
-                        desc: "Financial & scientific intelligence",
-                        gradient: "from-teal-600 to-emerald-400",
-                        dot: "#14B8A6",
+                        key: "claudeTerracotta",
+                        name: "Claude Terracotta",
+                        desc: "Warm editorial warmth inspired by Anthropic Claude",
+                        dot: currentMode === "dark" ? "#E07A57" : "#C96442",
                       },
                       {
-                        key: "titaniumMono",
-                        name: "Titanium Mono",
-                        desc: "Apple Pro minimalist industrial",
-                        gradient: "from-slate-700 to-slate-400 dark:from-slate-200 dark:to-sky-400",
-                        dot: currentMode === "dark" ? "#E2E8F0" : "#0F172A",
+                        key: "emeraldSage",
+                        name: "Emerald Sage",
+                        desc: "Scientific and academic deep research intelligence",
+                        dot: currentMode === "dark" ? "#2DD4BF" : "#0D9488",
                       },
                     ].map((p) => {
                       const isSelected = currentPreset === p.key;

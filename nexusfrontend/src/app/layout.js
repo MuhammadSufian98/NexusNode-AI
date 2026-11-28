@@ -44,7 +44,10 @@ export default function RootLayout({ children }) {
             __html: `(function(){
               try {
                 var storedTheme = localStorage.getItem('nn_theme') || localStorage.getItem('nn_mode');
-                var storedPreset = localStorage.getItem('nn_preset') || 'glacierCobalt';
+                var storedPreset = localStorage.getItem('nn_preset') || 'slateIndigo';
+                if (storedPreset === 'glacierCobalt') storedPreset = 'slateIndigo';
+                if (storedPreset === 'titaniumMono') storedPreset = 'claudeTerracotta';
+                if (storedPreset === 'arcticEmerald') storedPreset = 'emeraldSage';
                 var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
                 var mode = storedTheme || (prefersDark ? 'dark' : 'light');
                 var root = document.documentElement;
@@ -56,28 +59,29 @@ export default function RootLayout({ children }) {
                   root.style.colorScheme = 'light';
                 }
                 var presets = {
-                  glacierCobalt: {
-                    dark: { canvas: '#07080B', surface: '#101218', surfaceElevated: '#171A23', accent: '#3B82F6', accentSecondary: '#38BDF8', accentSoft: 'rgba(59,130,246,0.12)', accentFg: '#FFFFFF', textPrimary: '#F8FAFC', textSecondary: '#94A3B8', textMuted: '#64748B', borderSubtle: 'rgba(255,255,255,0.08)', success: '#10B981', glassBg: 'rgba(18,21,30,0.72)', glassBorder: 'rgba(255,255,255,0.10)', glassHighlight: 'rgba(255,255,255,0.08)' },
-                    light: { canvas: '#E8ECF2', surface: '#FFFFFF', surfaceElevated: '#F3F5F9', accent: '#2563EB', accentSecondary: '#0284C7', accentSoft: 'rgba(37,99,235,0.10)', accentFg: '#FFFFFF', textPrimary: '#0F172A', textSecondary: '#475569', textMuted: '#64748B', borderSubtle: 'rgba(15,23,42,0.08)', success: '#10B981', glassBg: 'rgba(255,255,255,0.76)', glassBorder: 'rgba(15,23,42,0.08)', glassHighlight: 'rgba(255,255,255,0.90)' }
+                  slateIndigo: {
+                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#60A5FA', accentSecondary: '#93C5FD', accentSoft: 'rgba(96,165,250,0.12)', accentFg: '#0F172A', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
+                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#2563EB', accentSecondary: '#1D4ED8', accentSoft: 'rgba(37,99,235,0.10)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
                   },
-                  arcticEmerald: {
-                    dark: { canvas: '#07080B', surface: '#101218', surfaceElevated: '#171A23', accent: '#14B8A6', accentSecondary: '#34D399', accentSoft: 'rgba(20,184,166,0.12)', accentFg: '#FFFFFF', textPrimary: '#F8FAFC', textSecondary: '#94A3B8', textMuted: '#64748B', borderSubtle: 'rgba(255,255,255,0.08)', success: '#10B981', glassBg: 'rgba(18,22,28,0.72)', glassBorder: 'rgba(255,255,255,0.10)', glassHighlight: 'rgba(255,255,255,0.08)' },
-                    light: { canvas: '#E8ECF2', surface: '#FFFFFF', surfaceElevated: '#F3F5F9', accent: '#0D9488', accentSecondary: '#059669', accentSoft: 'rgba(13,148,136,0.10)', accentFg: '#FFFFFF', textPrimary: '#0F172A', textSecondary: '#475569', textMuted: '#64748B', borderSubtle: 'rgba(15,23,42,0.08)', success: '#10B981', glassBg: 'rgba(255,255,255,0.76)', glassBorder: 'rgba(15,23,42,0.08)', glassHighlight: 'rgba(255,255,255,0.90)' }
+                  claudeTerracotta: {
+                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#E07A57', accentSecondary: '#F97316', accentSoft: 'rgba(224,122,87,0.14)', accentFg: '#FFFFFF', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
+                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#C96442', accentSecondary: '#B45309', accentSoft: 'rgba(201,100,66,0.10)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
                   },
-                  titaniumMono: {
-                    dark: { canvas: '#07080B', surface: '#101218', surfaceElevated: '#171A23', accent: '#E2E8F0', accentSecondary: '#38BDF8', accentSoft: 'rgba(226,232,240,0.12)', accentFg: '#0F172A', textPrimary: '#F8FAFC', textSecondary: '#94A3B8', textMuted: '#64748B', borderSubtle: 'rgba(255,255,255,0.08)', success: '#10B981', glassBg: 'rgba(18,20,24,0.72)', glassBorder: 'rgba(255,255,255,0.10)', glassHighlight: 'rgba(255,255,255,0.08)' },
-                    light: { canvas: '#E8ECF2', surface: '#FFFFFF', surfaceElevated: '#F3F5F9', accent: '#0F172A', accentSecondary: '#0284C7', accentSoft: 'rgba(15,23,42,0.08)', accentFg: '#FFFFFF', textPrimary: '#0F172A', textSecondary: '#475569', textMuted: '#64748B', borderSubtle: 'rgba(15,23,42,0.08)', success: '#10B981', glassBg: 'rgba(255,255,255,0.76)', glassBorder: 'rgba(15,23,42,0.08)', glassHighlight: 'rgba(255,255,255,0.90)' }
+                  emeraldSage: {
+                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#2DD4BF', accentSecondary: '#5EEAD4', accentSoft: 'rgba(45,212,191,0.12)', accentFg: '#0F172A', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
+                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#0D9488', accentSecondary: '#0F766E', accentSoft: 'rgba(13,148,136,0.10)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
                   }
                 };
-                var p = presets[storedPreset] || presets.glacierCobalt;
+                presets.glacierCobalt = presets.slateIndigo;
+                presets.titaniumMono = presets.claudeTerracotta;
+                presets.arcticEmerald = presets.emeraldSage;
+                var p = presets[storedPreset] || presets.slateIndigo;
                 var t = p[mode];
                 if (t) {
                   root.style.setProperty('--color-canvas', t.canvas);
+                  root.style.setProperty('--color-sidebar', t.sidebar);
                   root.style.setProperty('--color-surface', t.surface);
                   root.style.setProperty('--color-surface-elevated', t.surfaceElevated);
-                  root.style.setProperty('--glass-bg', t.glassBg);
-                  root.style.setProperty('--glass-border', t.glassBorder);
-                  root.style.setProperty('--glass-highlight', t.glassHighlight);
                   root.style.setProperty('--color-accent', t.accent);
                   root.style.setProperty('--color-accent-secondary', t.accentSecondary);
                   root.style.setProperty('--color-accent-soft', t.accentSoft);
@@ -88,6 +92,7 @@ export default function RootLayout({ children }) {
                   root.style.setProperty('--color-border-subtle', t.borderSubtle);
                   root.style.setProperty('--color-success', t.success);
                   root.style.setProperty('--canvas', t.canvas);
+                }
                   root.style.setProperty('--surface', t.surface);
                   root.style.setProperty('--surface-elevated', t.surfaceElevated);
                   root.style.setProperty('--border-subtle', t.borderSubtle);

@@ -6,28 +6,28 @@ import { useThemeStore } from "@/store/themeStore";
 
 const PRESET_OPTIONS = [
   {
-    key: "glacierCobalt",
-    name: "Glacier Cobalt",
+    key: "slateIndigo",
+    name: "Slate Indigo",
     desc: "Precision Blue",
-    darkAccent: "#3B82F6",
+    darkAccent: "#60A5FA",
     lightAccent: "#2563EB",
     secondary: "#38BDF8",
   },
   {
-    key: "arcticEmerald",
-    name: "Arctic Emerald",
-    desc: "Intelligence Teal",
-    darkAccent: "#14B8A6",
-    lightAccent: "#0D9488",
-    secondary: "#34D399",
+    key: "claudeTerracotta",
+    name: "Claude Terracotta",
+    desc: "Warm Editorial",
+    darkAccent: "#E07A57",
+    lightAccent: "#C96442",
+    secondary: "#F97316",
   },
   {
-    key: "titaniumMono",
-    name: "Titanium Mono",
-    desc: "Minimal Pro",
-    darkAccent: "#E2E8F0",
-    lightAccent: "#0F172A",
-    secondary: "#38BDF8",
+    key: "emeraldSage",
+    name: "Emerald Sage",
+    desc: "Research Green",
+    darkAccent: "#2DD4BF",
+    lightAccent: "#0D9488",
+    secondary: "#34D399",
   },
 ];
 
@@ -87,7 +87,7 @@ export default function ThemeToggle({ className = "", compact = false }) {
         type="button"
         onClick={toggleMode}
         aria-label={`Switch to ${mode === "light" ? "dark" : "light"} theme`}
-        className="p-2 rounded-full border border-border-subtle bg-surface/80 hover:bg-surface text-text-secondary hover:text-text-primary transition-transform active:scale-[0.97] flex items-center justify-center cursor-pointer shadow-2xs shrink-0 backdrop-blur-md"
+        className="p-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-elevated text-text-secondary hover:text-text-primary transition-transform duration-160 ease-out active:scale-[0.97] flex items-center justify-center cursor-pointer shadow-2xs shrink-0"
       >
         <div className="relative w-4 h-4 flex items-center justify-center">
           {/* Sun Icon */}
@@ -119,10 +119,10 @@ export default function ThemeToggle({ className = "", compact = false }) {
         type="button"
         onClick={() => setIsPaletteOpen((prev) => !prev)}
         aria-label="Select accent theme preset"
-        className={`p-2 rounded-full border transition-all active:scale-[0.97] flex items-center justify-center cursor-pointer shadow-2xs shrink-0 backdrop-blur-md ${
+        className={`p-2 rounded-lg border transition-all duration-160 ease-out active:scale-[0.97] flex items-center justify-center cursor-pointer shadow-2xs shrink-0 ${
           isPaletteOpen
             ? "bg-accent-soft border-accent text-accent"
-            : "border-border-subtle bg-surface/80 hover:bg-surface text-text-secondary hover:text-text-primary"
+            : "border-border-subtle bg-surface hover:bg-surface-elevated text-text-secondary hover:text-text-primary"
         }`}
       >
         <Palette size={14} />
@@ -130,7 +130,10 @@ export default function ThemeToggle({ className = "", compact = false }) {
 
       {/* Preset Dropdown Popover */}
       {isPaletteOpen && (
-        <div className="absolute top-full right-0 mt-2 w-56 p-1.5 rounded-2xl ios-glass z-50 shadow-2xl border border-border-subtle animate-in fade-in-0 zoom-in-95 duration-150">
+        <div
+          className="absolute top-full right-0 mt-2 w-56 p-1.5 rounded-xl bg-surface z-50 shadow-xl border border-border-subtle animate-in fade-in-0 zoom-in-95 duration-150 origin-top-right"
+          style={{ transformOrigin: "top right" }}
+        >
           <div className="px-2.5 py-1.5 mb-1 border-b border-border-subtle">
             <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted font-mono">
               Theme Presets

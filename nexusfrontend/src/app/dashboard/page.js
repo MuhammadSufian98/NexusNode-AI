@@ -45,7 +45,6 @@ import { MobileRadialMenu } from "@/components/dashboard/MobileRadialMenu";
 export default function Dashboard() {
   const router = useRouter();
   const activeSection = useUiStore((state) => state.activeSection);
-  const activeTab = useUiStore((state) => state.activeTab);
   const navigateToPage = useUiStore((state) => state.navigateToPage);
   const syncFromUrl = useUiStore((state) => state.syncFromUrl);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
@@ -138,7 +137,6 @@ export default function Dashboard() {
     }
   }, [authChecked, isAuthenticated, router]);
 
-  // Self-explanatory, typo-free human-friendly titles
   const sectionMeta = useMemo(() => {
     switch (activeSection) {
       case "overview":
@@ -167,12 +165,6 @@ export default function Dashboard() {
           title: "API & Settings",
           subtitle: "Search engine parameters, AI keys, and preferences",
         };
-      case "dashboard":
-      case "overview":
-        return {
-          title: "Workspace Overview",
-          subtitle: "Quick summary of your documents, chats, and usage",
-        };
       default:
         return {
           title: "AI Chat",
@@ -194,20 +186,19 @@ export default function Dashboard() {
     router.push("/auth/login");
   };
 
-  // Loading skeleton while verifying session - prevents unauthenticated layout flash
   if (!authChecked) {
     return (
       <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-accent-soft border border-accent/20 flex items-center justify-center text-accent animate-pulse">
-            <Loader2 size={20} className="animate-spin text-accent" />
+          <div className="w-10 h-10 rounded-xl bg-surface border border-border-subtle flex items-center justify-center text-accent">
+            <Loader2 size={18} className="animate-spin text-accent" />
           </div>
           <div className="flex flex-col items-center gap-0.5">
-            <p className="text-xs font-bold text-text-primary tracking-tight">
+            <p className="text-xs font-semibold text-text-primary">
               Verifying Session
             </p>
             <p className="text-[10px] font-mono text-text-muted">
-              NexusNode Security • Authenticating tokens
+              NexusNode Security
             </p>
           </div>
         </div>
@@ -221,36 +212,11 @@ export default function Dashboard() {
 
   return (
     <div className="h-dvh w-screen bg-canvas flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
-      {/* ========================================================= */}
-      {/* AMBIENT SPATIAL BACKDROP MESH (GPU-FREE RADIAL GRADIENTS) */}
-      {/* ========================================================= */}
-      <div
-        className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none"
-        style={{
-          background: `
-            radial-gradient(circle at 15% 15%, color-mix(in srgb, var(--color-accent) 18%, transparent) 0%, transparent 48%),
-            radial-gradient(circle at 85% 80%, color-mix(in srgb, var(--color-accent-secondary) 15%, transparent) 0%, transparent 50%),
-            var(--color-canvas)
-          `,
-          transform: "translateZ(0)",
-        }}
-        aria-hidden="true"
-      >
-        {/* Subtle Hairline Dot Grid Matrix */}
-        <div
-          className="absolute inset-0 opacity-[0.04] pointer-events-none"
-          style={{
-            backgroundImage: "radial-gradient(currentColor 1px, transparent 1px)",
-            backgroundSize: "24px 24px",
-          }}
-        />
-      </div>
-
       <Toaster
         position="top-right"
         toastOptions={{
           className:
-            "text-xs font-semibold text-text-primary liquid-glass-card shadow-lg rounded-xl",
+            "text-xs font-semibold text-text-primary bg-surface border border-border-subtle shadow-lg rounded-xl",
         }}
       />
 
@@ -263,7 +229,7 @@ export default function Dashboard() {
         onChange={handleGlobalUpload}
       />
 
-      {/* SIDEBAR NAVIGATION */}
+      {/* DOCKED SIDEBAR NAVIGATION */}
       <Sidebar
         activeSection={activeSection}
         sidebarOpen={sidebarOpen}
@@ -282,62 +248,64 @@ export default function Dashboard() {
       <motion.main
         initial={false}
         animate={{
-          paddingLeft: isDesktop ? (sidebarOpen ? 276 : 88) : 0,
+          paddingLeft: isDesktop ? (sidebarOpen ? 256 : 64) : 0,
         }}
         transition={smoothLayoutTransition}
         style={{ willChange: "padding-left" }}
-        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 p-3 sm:p-4 pb-24 lg:pb-3 gap-3 sm:gap-4"
+        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 overflow-hidden"
       >
         {/* ========================================================= */}
-        {/* FLOATING PILL TOP BAR (LIQUID GLASS, 3 BALANCED ZONES)     */}
+        {/* MINIMALIST TOP HEADER (CLAUDE / GEMINI STYLE)             */}
         {/* ========================================================= */}
-        <header className="h-14 liquid-glass-pill rounded-full flex items-center justify-between px-3 sm:px-4 shrink-0 shadow-lg relative z-30">
-          {/* ZONE 1 (LEFT): Mobile Menu & Section Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="h-14 border-b border-border-subtle bg-canvas px-4 sm:px-6 flex items-center justify-between shrink-0 z-30">
+          {/* LEFT: Mobile Menu, Section Title & Status Pill */}
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="lg:hidden p-2 rounded-full liquid-glass-button text-text-secondary hover:text-text-primary transition-colors cursor-pointer active:scale-95 shrink-0"
+              className="lg:hidden p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
               title="Open Navigation"
               aria-label="Open Navigation"
             >
-              <Menu size={16} />
+              <Menu size={18} />
             </button>
 
-            <div className="flex flex-col justify-center min-w-0">
-              <h1 className="text-sm sm:text-base font-black tracking-tight text-text-primary leading-tight truncate">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <h1 className="text-base font-semibold tracking-tight text-text-primary leading-tight truncate">
                 {sectionMeta.title}
               </h1>
-              <p className="text-[11px] font-normal text-text-muted hidden md:block truncate">
-                {sectionMeta.subtitle}
-              </p>
+
+              <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-border-subtle font-mono text-xs text-text-muted">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>512-dim Grounded</span>
+              </div>
             </div>
           </div>
 
-          {/* ZONE 2 (CENTER DESKTOP): Interactive Quick-Jump Pill Button */}
-          <div className="hidden lg:flex items-center justify-center flex-1 max-w-md mx-4">
+          {/* CENTER: Quick Switcher Search Trigger */}
+          <div className="hidden md:flex items-center justify-center flex-1 max-w-sm mx-4">
             <button
               type="button"
               onClick={() => setIsQuickSwitcherOpen(true)}
-              className="w-full h-9 px-3.5 rounded-full liquid-glass-card hover:border-accent/40 flex items-center justify-between gap-2.5 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer shadow-xs group active:scale-[0.99]"
+              className="w-full h-8 px-3 rounded-lg bg-surface border border-border-subtle hover:bg-surface-elevated flex items-center justify-between gap-2 text-xs text-text-muted hover:text-text-primary transition-all cursor-pointer"
             >
               <div className="flex items-center gap-2 truncate">
-                <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
-                <span className="truncate">Jump to section or upload a PDF...</span>
+                <Search size={13} className="text-text-muted" />
+                <span className="truncate">Jump to section or search...</span>
               </div>
-              <kbd className="hidden xl:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-surface text-[10px] font-mono font-bold text-text-muted border border-border-subtle shadow-2xs">
+              <kbd className="inline-flex items-center px-1.5 py-0.2 rounded bg-surface-elevated text-[10px] font-mono font-medium text-text-muted border border-border-subtle">
                 ⌘K
               </kbd>
             </button>
           </div>
 
-          {/* ZONE 3 (RIGHT): Upload PDF, Theme Toggle, Notifications, Profile Pill */}
+          {/* RIGHT: Actions, Theme Swatch, Notifications, User Avatar */}
           <div className="flex items-center gap-2 shrink-0">
             {/* Primary Action: + Upload PDF */}
             <button
               type="button"
               onClick={() => globalFileInputRef.current?.click()}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent text-accent-fg text-xs font-bold shadow-md hover:opacity-95 active:scale-[0.97] transition-all cursor-pointer"
+              className="h-9 px-3.5 rounded-lg bg-accent text-accent-fg text-xs font-medium flex items-center gap-1.5 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
               aria-label="Upload PDF"
             >
               <Plus size={14} strokeWidth={2.4} />
@@ -352,38 +320,36 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="w-10 h-10 rounded-full liquid-glass-button flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors cursor-pointer active:scale-95 relative"
+                className="w-9 h-9 rounded-lg border border-border-subtle bg-surface hover:bg-surface-elevated flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
                 aria-label="Notifications"
                 aria-expanded={isNotificationsOpen}
               >
-                <Bell size={16} strokeWidth={2} />
+                <Bell size={15} />
               </button>
 
               <AnimatePresence>
                 {isNotificationsOpen && (
                   <motion.div
-                    initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 8, scale: 0.96 }}
-                    transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute right-0 mt-2 w-80 rounded-2xl liquid-glass-card p-4 shadow-2xl z-50 flex flex-col gap-3"
+                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                    transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+                    className="absolute right-0 mt-2 w-80 rounded-xl bg-surface border border-border-subtle p-4 shadow-xl z-50 flex flex-col gap-3"
                   >
-                    <div className="flex items-center justify-between pb-2.5 border-b border-border-subtle">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-text-primary">
-                          Notifications
-                        </span>
-                      </div>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-accent-soft text-accent">
+                    <div className="flex items-center justify-between pb-2 border-b border-border-subtle">
+                      <span className="text-xs font-semibold text-text-primary">
+                        Notifications
+                      </span>
+                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent">
                         All caught up
                       </span>
                     </div>
 
                     <div className="py-6 flex flex-col items-center justify-center text-center gap-2">
-                      <div className="w-11 h-11 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
-                        <Bell size={20} strokeWidth={1.8} />
+                      <div className="w-10 h-10 rounded-lg bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
+                        <Bell size={18} />
                       </div>
-                      <p className="text-xs font-bold text-text-primary mt-1">
+                      <p className="text-xs font-medium text-text-primary mt-1">
                         No new notifications
                       </p>
                       <p className="text-[11px] text-text-muted max-w-[210px] leading-relaxed">
@@ -400,39 +366,37 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full liquid-glass-button text-text-primary transition-all cursor-pointer active:scale-95"
+                className="flex items-center gap-2 h-9 px-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-elevated text-text-primary transition-colors cursor-pointer"
                 aria-label="User Profile"
                 aria-expanded={isUserMenuOpen}
               >
-                <div className="w-8 h-8 rounded-full bg-accent text-accent-fg flex items-center justify-center relative overflow-hidden shrink-0 shadow-xs">
+                <div className="w-6 h-6 rounded-full bg-accent-soft text-accent border border-accent/20 flex items-center justify-center relative overflow-hidden shrink-0">
                   {user?.avatarUrl || user?.avatar ? (
                     <Image
                       src={user.avatarUrl || user.avatar}
                       alt="User avatar"
                       fill
-                      sizes="32px"
+                      sizes="24px"
                       className="object-cover"
                       unoptimized
                     />
                   ) : (
-                    <User size={15} />
+                    <User size={12} />
                   )}
-                  <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 border border-surface" />
                 </div>
 
-                <span className="hidden sm:inline text-xs font-bold max-w-[100px] truncate">
+                <span className="hidden sm:inline text-xs font-medium max-w-[90px] truncate">
                   {user?.name || user?.email?.split("@")[0] || "Account"}
                 </span>
 
                 <ChevronDown
                   size={12}
-                  className={`text-text-muted transition-transform duration-200 ${
+                  className={`text-text-muted transition-transform duration-150 ${
                     isUserMenuOpen ? "rotate-180" : ""
                   }`}
                 />
               </button>
 
-              {/* Shared Profile & Settings Popover Menu */}
               <ProfileAccountMenu
                 isOpen={isUserMenuOpen}
                 onClose={() => setIsUserMenuOpen(false)}
@@ -450,22 +414,22 @@ export default function Dashboard() {
         {/* ========================================================= */}
         <AnimatePresence>
           {isQuickSwitcherOpen && (
-            <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40 backdrop-blur-sm">
+            <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40">
               <motion.div
-                initial={{ opacity: 0, scale: 0.96, y: -10 }}
+                initial={{ opacity: 0, scale: 0.98, y: -6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.96, y: -10 }}
-                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                className="w-full max-w-lg rounded-3xl liquid-glass-stage p-3 shadow-2xl overflow-hidden flex flex-col gap-2"
+                exit={{ opacity: 0, scale: 0.98, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full max-w-lg rounded-xl bg-surface border border-border-subtle p-3 shadow-2xl overflow-hidden flex flex-col gap-2"
               >
                 <div className="flex items-center justify-between px-3 py-2 border-b border-border-subtle">
                   <div className="flex items-center gap-2 text-text-muted">
-                    <Search size={16} />
+                    <Search size={15} />
                     <span className="text-xs font-medium text-text-secondary">
                       Quick Switcher
                     </span>
                   </div>
-                  <kbd className="px-2 py-0.5 rounded-md bg-surface text-[10px] font-mono text-text-muted border border-border-subtle">
+                  <kbd className="px-1.5 py-0.2 rounded bg-surface-elevated text-[10px] font-mono text-text-muted border border-border-subtle">
                     ESC
                   </kbd>
                 </div>
@@ -487,13 +451,13 @@ export default function Dashboard() {
                           navigateToPage(item.key);
                           setIsQuickSwitcherOpen(false);
                         }}
-                        className="w-full flex items-center gap-3 p-3 rounded-2xl hover:bg-surface-elevated text-left transition-colors cursor-pointer active:scale-[0.99] group"
+                        className="w-full flex items-center gap-3 p-2.5 rounded-lg hover:bg-surface-elevated text-left transition-colors cursor-pointer group"
                       >
-                        <div className="w-9 h-9 rounded-xl bg-accent-soft text-accent flex items-center justify-center shrink-0">
-                          <Icon size={18} />
+                        <div className="w-8 h-8 rounded-md bg-surface-elevated text-text-secondary group-hover:text-accent border border-border-subtle flex items-center justify-center shrink-0">
+                          <Icon size={16} />
                         </div>
                         <div className="flex flex-col flex-1 truncate">
-                          <span className="text-xs font-bold text-text-primary group-hover:text-accent transition-colors">
+                          <span className="text-xs font-semibold text-text-primary group-hover:text-accent transition-colors">
                             {item.label}
                           </span>
                           <span className="text-[11px] text-text-muted truncate">
@@ -512,13 +476,13 @@ export default function Dashboard() {
                       setIsQuickSwitcherOpen(false);
                       globalFileInputRef.current?.click();
                     }}
-                    className="w-full flex items-center gap-3 p-3 rounded-2xl bg-accent-soft hover:bg-accent/15 text-left transition-colors cursor-pointer active:scale-[0.99] text-accent font-semibold"
+                    className="w-full flex items-center gap-3 p-2.5 rounded-lg bg-accent-soft hover:bg-accent/15 text-left transition-colors cursor-pointer text-accent font-medium"
                   >
-                    <div className="w-9 h-9 rounded-xl bg-accent text-accent-fg flex items-center justify-center shrink-0">
-                      <Plus size={18} strokeWidth={2.4} />
+                    <div className="w-8 h-8 rounded-md bg-accent text-accent-fg flex items-center justify-center shrink-0">
+                      <Plus size={16} strokeWidth={2.4} />
                     </div>
                     <div className="flex flex-col flex-1">
-                      <span className="text-xs font-bold">
+                      <span className="text-xs font-semibold">
                         Upload New PDF
                       </span>
                       <span className="text-[11px] text-text-muted">
@@ -535,13 +499,7 @@ export default function Dashboard() {
         {/* ========================================================= */}
         {/* MAIN VIEWPORT STAGE CANVAS                                */}
         {/* ========================================================= */}
-        <section
-          className={`flex-1 min-h-0 w-full relative flex flex-col ${
-            activeSection === "chat"
-              ? "bg-transparent border-0 rounded-none shadow-none overflow-hidden"
-              : "rounded-[26px] liquid-glass-stage overflow-hidden shadow-xl"
-          }`}
-        >
+        <section className="flex-1 min-h-0 w-full relative flex flex-col overflow-hidden bg-canvas">
           {/* 1. PERSISTENT CHAT VIEW: Kept mounted in background so active SSE stream or PDF preview is preserved */}
           <div
             className={`h-full w-full ${
@@ -551,7 +509,7 @@ export default function Dashboard() {
             <ChatView />
           </div>
 
-          {/* 2. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS) */}
+          {/* 2. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS, OVERVIEW) */}
           {activeSection !== "chat" && (
             <div
               className="flex-1 min-h-0 w-full relative overflow-y-auto overscroll-contain custom-scrollbar"
@@ -584,15 +542,15 @@ export default function Dashboard() {
       <AnimatePresence>
         {isUploading && (
           <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.96 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 16, scale: 0.96 }}
-            transition={{ duration: 0.18, ease: "easeOut" }}
-            className="fixed bottom-6 right-6 z-50 liquid-glass-card rounded-2xl p-4 w-80 shadow-2xl"
+            exit={{ opacity: 0, y: 12, scale: 0.98 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="fixed bottom-6 right-6 z-50 bg-surface border border-border-subtle rounded-xl p-4 w-80 shadow-xl"
           >
             <div className="flex items-center justify-between gap-3 mb-2.5">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-accent-soft border border-accent/30 flex items-center justify-center text-accent">
+                <div className="w-8 h-8 rounded-lg bg-accent-soft border border-accent/20 flex items-center justify-center text-accent">
                   {uploadProgress === 100 ? (
                     <CheckCircle2 size={16} className="text-emerald-500" />
                   ) : (
@@ -600,7 +558,7 @@ export default function Dashboard() {
                   )}
                 </div>
                 <div>
-                  <p className="text-xs font-bold text-text-primary leading-tight">
+                  <p className="text-xs font-semibold text-text-primary leading-tight">
                     {uploadProgress === 100
                       ? "Document Ready"
                       : "Processing Document"}
@@ -616,7 +574,7 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setIsUploading(false)}
-                className="text-text-muted hover:text-text-primary p-1 rounded-lg hover:bg-surface-elevated transition-colors"
+                className="text-text-muted hover:text-text-primary p-1 rounded-md hover:bg-surface-elevated transition-colors"
                 title="Dismiss"
               >
                 <X size={13} />
@@ -626,7 +584,7 @@ export default function Dashboard() {
             {/* Progress Bar */}
             <div className="w-full h-1.5 bg-surface-elevated rounded-full overflow-hidden">
               <motion.div
-                className="h-full bg-gradient-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] rounded-full"
+                className="h-full bg-accent rounded-full"
                 animate={{ width: `${uploadProgress}%` }}
                 transition={{ ease: "easeOut", duration: 0.2 }}
               />
@@ -639,6 +597,7 @@ export default function Dashboard() {
           </motion.div>
         )}
       </AnimatePresence>
+
       {/* Mobile Bottom-Left Radial Arc Navigation Fan Menu */}
       <MobileRadialMenu
         activeSection={activeSection}

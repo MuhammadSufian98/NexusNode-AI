@@ -162,18 +162,8 @@ export function OverviewView() {
         {/* Left (lg:col-span-8): Workspace Command Hero Card */}
         <motion.div
           variants={cardVariants}
-          className="lg:col-span-8 rounded-3xl p-6 liquid-glass-card border border-border-subtle relative overflow-hidden flex flex-col justify-between shadow-xl min-h-[190px]"
+          className="lg:col-span-8 rounded-xl p-6 bg-surface border border-border-subtle relative overflow-hidden flex flex-col justify-between shadow-xs min-h-[190px]"
         >
-          {/* Subtle Ambient Radial Highlight */}
-          <div
-            className="absolute inset-0 pointer-events-none opacity-20"
-            style={{
-              background:
-                "radial-gradient(circle at 10% 10%, color-mix(in srgb, var(--color-accent) 25%, transparent) 0%, transparent 60%)",
-            }}
-            aria-hidden="true"
-          />
-
           <div className="relative z-10">
             {/* Eyebrow Pill */}
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-[0.02em] text-accent bg-accent-soft border border-accent/20 px-2.5 py-0.5 rounded-full">
@@ -195,7 +185,7 @@ export function OverviewView() {
             <button
               type="button"
               onClick={() => setActiveSection("chat")}
-              className="h-10 px-4 rounded-full bg-accent text-accent-fg text-[13px] font-semibold flex items-center gap-2 shadow-md hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer"
+              className="h-10 px-4 rounded-lg bg-accent text-accent-fg text-[13px] font-medium flex items-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer shadow-xs"
             >
               <MessageSquare size={15} />
               <span>Open AI Chat</span>
@@ -204,7 +194,7 @@ export function OverviewView() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="h-10 px-4 rounded-full liquid-glass-button border border-border-subtle text-[13px] font-medium text-text-primary flex items-center gap-2 hover:bg-surface-elevated active:scale-[0.98] transition-all cursor-pointer shadow-xs"
+              className="h-10 px-4 rounded-lg bg-surface hover:bg-surface-elevated border border-border-subtle text-[13px] font-medium text-text-primary flex items-center gap-2 active:scale-[0.98] transition-all cursor-pointer"
             >
               <Plus size={15} strokeWidth={2.4} />
               <span>Upload PDF</span>
@@ -215,7 +205,7 @@ export function OverviewView() {
         {/* Right (lg:col-span-4): Quick Resume Last Session Card */}
         <motion.div
           variants={cardVariants}
-          className="lg:col-span-4 rounded-2xl p-5 liquid-glass-card border border-border-subtle flex flex-col justify-between shadow-xl"
+          className="lg:col-span-4 rounded-xl p-5 bg-surface border border-border-subtle flex flex-col justify-between shadow-xs"
         >
           <div>
             <div className="flex items-center justify-between pb-2 border-b border-border-subtle">
@@ -287,7 +277,7 @@ export function OverviewView() {
         {/* KPI 1: Ready Documents */}
         <motion.div
           variants={cardVariants}
-          className="p-5 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-sm"
+          className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-xs"
         >
           <div className="flex items-center justify-between text-text-muted">
             <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
@@ -314,7 +304,7 @@ export function OverviewView() {
         {/* KPI 2: Searchable Passages */}
         <motion.div
           variants={cardVariants}
-          className="p-5 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-sm"
+          className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-xs"
         >
           <div className="flex items-center justify-between text-text-muted">
             <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
@@ -336,7 +326,7 @@ export function OverviewView() {
         {/* KPI 3: Citation Grounding */}
         <motion.div
           variants={cardVariants}
-          className="p-5 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-sm"
+          className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-xs"
         >
           <div className="flex items-center justify-between text-text-muted">
             <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
@@ -357,7 +347,7 @@ export function OverviewView() {
         {/* KPI 4: Match Confidence */}
         <motion.div
           variants={cardVariants}
-          className="p-5 rounded-2xl liquid-glass-card border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-sm"
+          className="p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between min-h-[124px] shadow-xs"
         >
           <div className="flex items-center justify-between text-text-muted">
             <span className="font-sans text-[11px] font-semibold uppercase tracking-[0.08em] text-text-muted">
@@ -383,7 +373,7 @@ export function OverviewView() {
         {/* Left (lg:col-span-7): Recent Knowledge Sources */}
         <motion.div
           variants={cardVariants}
-          className="lg:col-span-7 rounded-2xl p-5 liquid-glass-card border border-border-subtle shadow-xl space-y-4"
+          className="lg:col-span-7 rounded-xl p-5 bg-surface border border-border-subtle shadow-xs space-y-4"
         >
           {/* Card Header */}
           <div className="flex items-center justify-between pb-3 border-b border-border-subtle">
@@ -526,7 +516,7 @@ export function OverviewView() {
         {/* Right (lg:col-span-5): Recent Threads & Grounding Safeguards */}
         <motion.div
           variants={cardVariants}
-          className="lg:col-span-5 rounded-2xl p-5 liquid-glass-card border border-border-subtle shadow-xl flex flex-col justify-between space-y-5"
+          className="lg:col-span-5 rounded-xl p-5 bg-surface border border-border-subtle shadow-xs flex flex-col justify-between space-y-5"
         >
           <div>
             {/* Header */}
