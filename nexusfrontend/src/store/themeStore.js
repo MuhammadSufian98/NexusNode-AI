@@ -85,7 +85,7 @@ export const THEME_PRESETS = {
       textMuted: "#8E8E93",
       accent: "#C96442",
       accentSecondary: "#B45309",
-      accentSoft: "rgba(201, 100, 66, 0.10)",
+      accentSoft: "rgba(201, 100, 66, 0.12)",
       accentFg: "#FFFFFF",
       success: "#10B981",
       userBubble: "#F3F3F1",
@@ -163,7 +163,7 @@ export function applyThemeToDom(presetKey, mode) {
       ? "emeraldSage"
       : THEME_PRESETS[presetKey]
       ? presetKey
-      : "slateIndigo";
+      : "claudeTerracotta";
 
   const validMode = mode === "dark" ? "dark" : "light";
   const tokens = THEME_PRESETS[resolvedKey][validMode];
@@ -228,11 +228,11 @@ export function applyThemeToDom(presetKey, mode) {
 }
 
 export const useThemeStore = create((set, get) => ({
-  mode: "dark",
-  theme: "dark",
-  preset: "slateIndigo",
-  activePaletteKey: "slateIndigo",
-  tokens: THEME_PRESETS.slateIndigo.dark,
+  mode: "light",
+  theme: "light",
+  preset: "claudeTerracotta",
+  activePaletteKey: "claudeTerracotta",
+  tokens: THEME_PRESETS.claudeTerracotta.light,
 
   initTheme: () => {
     if (typeof window === "undefined") return;
@@ -243,10 +243,9 @@ export const useThemeStore = create((set, get) => ({
     if (storedPreset === "arcticEmerald") storedPreset = "emeraldSage";
 
     const storedTheme = localStorage.getItem("nn_theme") || localStorage.getItem("nn_mode");
-    const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
 
-    const initialMode = storedTheme || (prefersDark ? "dark" : "light");
-    const initialPreset = storedPreset && THEME_PRESETS[storedPreset] ? storedPreset : "slateIndigo";
+    const initialMode = storedTheme || "light";
+    const initialPreset = storedPreset && THEME_PRESETS[storedPreset] ? storedPreset : "claudeTerracotta";
 
     applyThemeToDom(initialPreset, initialMode);
 

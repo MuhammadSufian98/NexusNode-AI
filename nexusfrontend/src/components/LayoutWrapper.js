@@ -21,10 +21,11 @@ export default function LayoutWrapper({ children }) {
 
   const isDashboard =
     Boolean(pathname?.startsWith("/dashboard") || pathname?.startsWith("/auth"));
+  const isHome = pathname === "/";
 
   return (
     <SmoothScrollProvider>
-      <div className="min-h-screen flex flex-col bg-[var(--color-canvas)] text-[var(--color-text-primary)] transition-colors duration-200">
+      <div className="min-h-screen flex flex-col bg-[var(--home-bg,var(--color-canvas))] text-[var(--color-text-primary)]">
         {/* 1. Header (Excluded on Dashboard and Login screens) */}
         {!isDashboard && <Header />}
 
@@ -41,8 +42,8 @@ export default function LayoutWrapper({ children }) {
           {children}
         </main>
 
-        {/* 3. Footer */}
-        {!isDashboard && <Footer />}
+        {/* 3. Footer (Excluded on Home where page.js renders it directly, and on Dashboard/Auth) */}
+        {!isDashboard && !isHome && <Footer />}
       </div>
     </SmoothScrollProvider>
   );
