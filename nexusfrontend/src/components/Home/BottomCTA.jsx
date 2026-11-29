@@ -22,11 +22,8 @@ export default function BottomCTA() {
         <div className="rounded-3xl bg-surface border border-border-subtle p-8 sm:p-14 flex flex-col md:flex-row items-start md:items-center justify-between gap-8 shadow-xs">
           {/* Left Column: Display Headline + Concise Subtitle */}
           <div className="max-w-xl space-y-2">
-            <h2 className="text-3xl sm:text-5xl font-semibold tracking-[-0.03em] text-text-primary leading-[1.08]">
-              Ready to read with{" "}
-              <span className="font-serif italic font-normal text-accent">
-                complete clarity?
-              </span>
+            <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight text-text-primary leading-[1.12]">
+              Ready to read with complete clarity?
             </h2>
             <p className="text-sm sm:text-base text-text-secondary leading-relaxed pt-1">
               Upload your first PDF and get page-verified answers in seconds.

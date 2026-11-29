@@ -44,7 +44,7 @@ export default function HeroSection() {
   };
 
   return (
-    <section className="relative w-full min-h-[calc(100svh-4rem)] lg:h-[calc(100svh-4rem)] lg:min-h-[600px] lg:max-h-[860px] flex items-center bg-canvas text-text-primary overflow-hidden py-8 sm:py-10 lg:py-0 transition-colors duration-200 select-none">
+    <section className="relative w-full min-h-[calc(100svh-4rem)] flex flex-col justify-between bg-canvas text-text-primary overflow-hidden py-8 sm:py-10 lg:py-0 transition-colors duration-200 select-none">
       {/* 1. SUBTLE ARCHITECTURAL BACKGROUND (Zero <canvas> particles) */}
       <div
         className="absolute inset-0 pointer-events-none select-none overflow-hidden opacity-70 dark:opacity-45"

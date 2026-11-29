@@ -369,3 +369,17 @@ body[data-story-dark="true"] [data-home-header] header .brand-wordmark {
 .node-pulse-active {
   animation: terracottaHaloPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-marquee-scroll {
+  animation: marqueeScroll 48s linear infinite;
+  will-change: transform;
+}

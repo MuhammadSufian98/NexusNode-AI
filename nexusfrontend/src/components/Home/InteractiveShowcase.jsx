@@ -123,7 +123,7 @@ export default function InteractiveShowcase() {
     <section
       ref={containerRef}
       id="features"
-      className="relative w-full py-20 sm:py-28 bg-canvas text-text-primary select-none font-sans border-t border-border-subtle transition-colors duration-200"
+      className="relative w-full min-h-screen flex flex-col justify-center py-20 sm:py-28 bg-canvas text-text-primary select-none font-sans border-t border-border-subtle transition-colors duration-200"
     >
       <div className="max-w-6xl mx-auto w-full px-4 sm:px-6 lg:px-8">
         {/* ROW 1: ORIGINAL HEADLINE & TWO PARAGRAPHS */}

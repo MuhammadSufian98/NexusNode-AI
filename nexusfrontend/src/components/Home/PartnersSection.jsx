@@ -101,9 +101,15 @@ export default function PartnersSection() {
   const activeIndex = hoveredIndex ?? 0;
 
   return (
-    <section id="security" className="relative z-10 w-full py-20 sm:py-24 bg-[var(--color-canvas)] select-none border-b border-[var(--color-border-subtle)] overflow-hidden font-sans">
+    <section
+      id="intelligence-stack"
+      className="relative w-full py-20 sm:py-28 bg-canvas select-none border-b border-border-subtle overflow-hidden font-sans"
+    >
+      {/* Anchor target for #stack */}
+      <div id="stack" className="absolute -top-24 pointer-events-none" />
+
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start pb-16 lg:pb-20 border-b border-[var(--color-border-subtle)]">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-start pb-16 lg:pb-20 border-b border-border-subtle">
           <div className="lg:col-span-7">
             <h2 className="text-4xl sm:text-6xl lg:text-7xl font-medium tracking-tight text-[var(--color-text-primary)] leading-[1.08]">
               The intelligence stack, <br />
@@ -123,9 +129,9 @@ export default function PartnersSection() {
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center pt-16 lg:pt-20">
-          <div className="lg:col-span-6 flex items-center justify-center min-h-[480px] sm:min-h-[540px]">
+          <div className="lg:col-span-6 flex items-center justify-center min-h-[420px] sm:min-h-[500px] lg:min-h-[540px] overflow-visible">
             <div
-              className="relative w-[360px] sm:w-[440px] h-[360px] sm:h-[420px]"
+              className="relative w-[300px] sm:w-[380px] md:w-[440px] h-[340px] sm:h-[380px] md:h-[420px] scale-[0.82] sm:scale-100 origin-center"
               style={{ perspective: "1400px" }}
             >
               {LAYERS.map((layer, idx) => {
@@ -158,6 +164,7 @@ export default function PartnersSection() {
                     key={layer.id}
                     onMouseEnter={() => setHoveredIndex(idx)}
                     onMouseLeave={() => setHoveredIndex(null)}
+                    onClick={() => setHoveredIndex((prev) => (prev === idx ? null : idx))}
                     animate={{
                       y: activeY,
                       opacity: opacity,
@@ -174,7 +181,7 @@ export default function PartnersSection() {
                       rotateZ: -42,
                       zIndex: isHovered ? 40 : 30 - idx,
                     }}
-                    className="absolute inset-0 m-auto w-[310px] sm:w-[350px] h-[210px] sm:h-[235px] cursor-pointer"
+                    className="absolute inset-0 m-auto w-[275px] sm:w-[310px] md:w-[350px] h-[195px] sm:h-[210px] md:h-[235px] cursor-pointer"
                   >
                     <div
                       className={`absolute top-0 right-0 w-[14px] h-full origin-right ${layer.rightWallBg}`}
@@ -256,7 +263,7 @@ export default function PartnersSection() {
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6 sm:space-y-8 lg:pl-10">
             <div className="pb-1">
               <p className="text-[11px] font-mono tracking-wider uppercase text-[var(--color-text-muted)] font-bold">
-                ONE PLATFORM, THREE LAYERS — BUILT FOR THE AGENTIC LEARNER
+                ONE WORKSPACE • THREE INTEGRATED LAYERS
               </p>
             </div>
 
@@ -269,6 +276,7 @@ export default function PartnersSection() {
                     key={layer.id}
                     onMouseEnter={() => setHoveredIndex(idx)}
                     onMouseLeave={() => setHoveredIndex(null)}
+                    onClick={() => setHoveredIndex((prev) => (prev === idx ? null : idx))}
                     className="cursor-pointer py-2 transition-all duration-400 ease-out"
                   >
                     <div className="flex items-center gap-3">
@@ -315,3 +323,6 @@ export default function PartnersSection() {
     </section>
   );
 }
+
+export { PartnersSection as IntelligenceStack };
+
