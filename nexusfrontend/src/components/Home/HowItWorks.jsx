@@ -48,9 +48,10 @@ const CHAPTERS = [
 
 export default function HowItWorks() {
   const sectionRef = useRef(null);
+  const progressTextRef = useRef(null);
+  const progressBarRefs = useRef([]);
 
   const [activeStep, setActiveStep] = useState(0);
-  const [scrollProgress, setScrollProgress] = useState(0);
 
   // Deliberate 1–2 scroll hold per step with GSAP ScrollTrigger (pinSpacing: true, end: "+=320%")
   useGSAP(
@@ -85,7 +86,17 @@ export default function HowItWorks() {
           },
           onUpdate: (self) => {
             const p = self.progress;
-            setScrollProgress(p);
+            if (progressTextRef.current) {
+              progressTextRef.current.textContent = `${Math.round(p * 100)}% Complete`;
+            }
+            for (let i = 0; i < CHAPTERS.length; i += 1) {
+              const bar = progressBarRefs.current[i];
+              if (bar) {
+                const start = i * 0.25;
+                const fill = Math.min(100, Math.max(0, ((p - start) / 0.25) * 100));
+                bar.style.width = `${fill}%`;
+              }
+            }
             // Divide 0..1 into 4 equal, deliberate scroll bands (0.25 each)
             const idx = Math.min(3, Math.floor(p * 3.999));
             setActiveStep(idx);
@@ -142,30 +153,26 @@ export default function HowItWorks() {
                 <span className="text-[#E07A57] font-semibold tracking-wider">
                   {CHAPTERS[activeStep].label}
                 </span>
-                <span className="text-zinc-500 font-medium">
-                  {Math.round(scrollProgress * 100)}% Complete
+                <span ref={progressTextRef} className="text-zinc-500 font-medium">
+                  0% Complete
                 </span>
               </div>
 
               <div className="flex items-center gap-2">
-                {CHAPTERS.map((_, i) => {
-                  const start = i * 0.25;
-                  const barFill = Math.min(
-                    100,
-                    Math.max(0, ((scrollProgress - start) / 0.25) * 100)
-                  );
-                  return (
+                {CHAPTERS.map((_, i) => (
+                  <div
+                    key={i}
+                    className="h-[3px] flex-1 bg-white/10 rounded-full overflow-hidden"
+                  >
                     <div
-                      key={i}
-                      className="h-[3px] flex-1 bg-white/10 rounded-full overflow-hidden"
-                    >
-                      <div
-                        className="h-full bg-[#E07A57] transition-all duration-100 ease-linear"
-                        style={{ width: `${barFill}%` }}
-                      />
-                    </div>
-                  );
-                })}
+                      ref={(el) => {
+                        progressBarRefs.current[i] = el;
+                      }}
+                      className="h-full bg-[#E07A57] transition-all duration-100 ease-linear"
+                      style={{ width: "0%" }}
+                    />
+                  </div>
+                ))}
               </div>
             </div>
 

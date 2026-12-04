@@ -5,7 +5,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import {
-  Menu,
+  PanelLeftOpen,
+  PanelLeftClose,
   X,
   ChevronDown,
   Bell,
@@ -30,7 +31,7 @@ import {
   useAuth,
 } from "@/store";
 
-import Sidebar, { smoothLayoutTransition } from "@/components/dashboard/Sidebar";
+import Sidebar from "@/components/dashboard/Sidebar";
 import {
   OverviewView,
   DocumentsView,
@@ -41,6 +42,11 @@ import {
 import ThemeToggle from "@/components/ThemeToggle";
 import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 import { MobileRadialMenu } from "@/components/dashboard/MobileRadialMenu";
+import {
+  SystemStateScreen,
+  WorkspaceErrorBoundary,
+} from "@/components/ui/SystemStateScreen";
+import ProfilePersonalizationModal from "@/components/dashboard/ProfilePersonalizationModal";
 
 export default function Dashboard() {
   const router = useRouter();
@@ -49,6 +55,7 @@ export default function Dashboard() {
   const syncFromUrl = useUiStore((state) => state.syncFromUrl);
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const setSidebarOpen = useUiStore((state) => state.setSidebarOpen);
+  const isPdfFocusMode = useUiStore((state) => state.isPdfFocusMode);
 
   const isUploading = useDocumentStore((state) => state.isUploading);
   const setIsUploading = useDocumentStore((state) => state.setIsUploading);
@@ -56,12 +63,45 @@ export default function Dashboard() {
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
   const handleFileUpload = useDocumentStore((state) => state.handleFileUpload);
 
-  const { user, logout, hydrateSession, isAuthenticated, authChecked } =
-    useAuth();
-  const [isDesktop, setIsDesktop] = useState(false);
+  const {
+    user,
+    logout,
+    hydrateSession,
+    fetchMe,
+    isAuthenticated,
+    authChecked,
+    serverOffline,
+  } = useAuth();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
+  const [isPersonalizationModalOpen, setIsPersonalizationModalOpen] = useState(false);
+  const [nudgeDismissedLocally, setNudgeDismissedLocally] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      const dismissedAt = Number(
+        localStorage.getItem("nn_profile_nudge_dismissed_at") || 0
+      );
+      return Boolean(dismissedAt && Date.now() - dismissedAt < 24 * 60 * 60 * 1000);
+    } catch {
+      return false;
+    }
+  });
+
+  const showPersonalizationNudge = Boolean(
+    user && !user.personalization?.isComplete && !nudgeDismissedLocally && !isUploading
+  );
+
+  const handleDismissNudge = () => {
+    setNudgeDismissedLocally(true);
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.setItem("nn_profile_nudge_dismissed_at", String(Date.now()));
+      } catch {
+        // ignore
+      }
+    }
+  };
 
   const menuRef = useRef(null);
   const notifRef = useRef(null);
@@ -78,15 +118,6 @@ export default function Dashboard() {
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
   }, [syncFromUrl]);
-
-  // Sync viewport for layout padding coordination
-  useEffect(() => {
-    const mediaQuery = window.matchMedia("(min-width: 1024px)");
-    const syncViewport = () => setIsDesktop(mediaQuery.matches);
-    syncViewport();
-    mediaQuery.addEventListener("change", syncViewport);
-    return () => mediaQuery.removeEventListener("change", syncViewport);
-  }, []);
 
   // Keyboard shortcut: Cmd+K / Ctrl+K for quick switcher, Esc to close
   useEffect(() => {
@@ -130,12 +161,12 @@ export default function Dashboard() {
     }
   }, [isAuthenticated, fetchDocuments]);
 
-  // Auth routing guard
+  // Auth routing guard (skip redirect when backend is offline so user can retry)
   useEffect(() => {
-    if (authChecked && !isAuthenticated) {
+    if (authChecked && !isAuthenticated && !serverOffline) {
       router.replace("/auth/login");
     }
-  }, [authChecked, isAuthenticated, router]);
+  }, [authChecked, isAuthenticated, serverOffline, router]);
 
   const sectionMeta = useMemo(() => {
     switch (activeSection) {
@@ -206,12 +237,38 @@ export default function Dashboard() {
     );
   }
 
+  if (serverOffline) {
+    return (
+      <SystemStateScreen
+        variant="offline"
+        onRetry={async () => {
+          const userObj = await fetchMe();
+          if (userObj) {
+            fetchDocuments();
+          }
+        }}
+      />
+    );
+  }
+
   if (authChecked && !isAuthenticated) {
-    return null;
+    return (
+      <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-surface border border-border-subtle flex items-center justify-center text-accent">
+            <Loader2 size={18} className="animate-spin text-accent" />
+          </div>
+          <p className="text-xs font-semibold text-text-primary">
+            Redirecting to sign in...
+          </p>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div className="h-dvh w-screen bg-canvas flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
+    <WorkspaceErrorBoundary>
+      <div className="h-dvh w-screen bg-canvas p-2.5 sm:p-3.5 gap-3 flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
       <Toaster
         position="top-right"
         toastOptions={{
@@ -229,58 +286,77 @@ export default function Dashboard() {
         onChange={handleGlobalUpload}
       />
 
-      {/* DOCKED SIDEBAR NAVIGATION */}
-      <Sidebar
-        activeSection={activeSection}
-        sidebarOpen={sidebarOpen}
-        setSidebarOpen={setSidebarOpen}
-        onNavigate={(key) => {
-          if (key === "signout") {
-            handleSignOut();
-          } else {
-            navigateToPage(key);
-          }
-        }}
-        onLogout={handleSignOut}
-      />
+      {/* DOCKED FLOATING SIDEBAR NAVIGATION (Hidden in PDF Focus Mode) */}
+      {!isPdfFocusMode && (
+        <Sidebar
+          activeSection={activeSection}
+          sidebarOpen={sidebarOpen}
+          setSidebarOpen={setSidebarOpen}
+          onNavigate={(key) => {
+            if (key === "signout") {
+              handleSignOut();
+            } else {
+              navigateToPage(key);
+            }
+          }}
+          onLogout={handleSignOut}
+        />
+      )}
 
       {/* MAIN VIEWPORT CONTAINER */}
-      <motion.main
-        initial={false}
-        animate={{
-          paddingLeft: isDesktop ? (sidebarOpen ? 256 : 64) : 0,
-        }}
-        transition={smoothLayoutTransition}
-        style={{ willChange: "padding-left" }}
-        className="flex-1 h-dvh min-h-0 flex flex-col w-full z-10 overflow-hidden"
-      >
+      <main className="flex-1 min-w-0 h-full min-h-0 flex flex-col gap-3 z-10 overflow-hidden">
         {/* ========================================================= */}
-        {/* MINIMALIST TOP HEADER (CLAUDE / GEMINI STYLE)             */}
+        {/* FLOATING MINIMALIST TOP HEADER                            */}
         {/* ========================================================= */}
-        <header className="h-14 border-b border-border-subtle bg-canvas px-4 sm:px-6 flex items-center justify-between shrink-0 z-30">
-          {/* LEFT: Mobile Menu, Section Title & Status Pill */}
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="lg:hidden p-1.5 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
-              title="Open Navigation"
-              aria-label="Open Navigation"
-            >
-              <Menu size={18} />
-            </button>
-
+        {!isPdfFocusMode && (
+          <header className="h-14 rounded-2xl border border-border-subtle bg-surface shadow-xs px-3.5 sm:px-5 flex items-center justify-between shrink-0 z-30">
+            {/* LEFT: Explicit Sidebar Toggle, Section Title & Status Pill */}
             <div className="flex items-center gap-2.5 min-w-0">
-              <h1 className="text-base font-semibold tracking-tight text-text-primary leading-tight truncate">
-                {sectionMeta.title}
-              </h1>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(!sidebarOpen)}
+                className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 rounded-xl flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
+                title="Toggle sidebar"
+                aria-label="Toggle sidebar"
+              >
+                <PanelLeftOpen size={18} />
+              </button>
 
-              <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface border border-border-subtle font-mono text-xs text-text-muted">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>512-dim Grounded</span>
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-border-subtle bg-surface-elevated hover:border-accent hover:text-accent text-text-secondary transition-colors cursor-pointer shrink-0"
+                  title="Toggle sidebar"
+                  aria-label="Toggle sidebar"
+                >
+                  <PanelLeftOpen size={16} />
+                </button>
+              )}
+
+              {sidebarOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-border-subtle bg-surface-elevated hover:border-accent hover:text-accent text-text-secondary transition-colors cursor-pointer shrink-0"
+                  title="Toggle sidebar"
+                  aria-label="Toggle sidebar"
+                >
+                  <PanelLeftClose size={16} />
+                </button>
+              )}
+
+              <div className="flex items-center gap-2.5 min-w-0">
+                <h1 className="text-base font-semibold tracking-tight text-text-primary leading-tight truncate">
+                  {sectionMeta.title}
+                </h1>
+
+                <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-surface-elevated border border-border-subtle font-mono text-xs text-text-muted">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>512-dim Grounded</span>
+                </div>
               </div>
             </div>
-          </div>
 
           {/* CENTER: Quick Switcher Search Trigger */}
           <div className="hidden md:flex items-center justify-center flex-1 max-w-sm mx-4">
@@ -408,13 +484,19 @@ export default function Dashboard() {
             </div>
           </div>
         </header>
+        )}
 
         {/* ========================================================= */}
         {/* QUICK SWITCHER MODAL (CMD+K / SEARCH)                     */}
         {/* ========================================================= */}
         <AnimatePresence>
           {isQuickSwitcherOpen && (
-            <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Quick Switcher"
+              className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/40"
+            >
               <motion.div
                 initial={{ opacity: 0, scale: 0.98, y: -6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -486,7 +568,7 @@ export default function Dashboard() {
                         Upload New PDF
                       </span>
                       <span className="text-[11px] text-text-muted">
-                        Index research papers or textbooks up to 50 MB
+                        Index research papers or textbooks up to 10 MB
                       </span>
                     </div>
                   </button>
@@ -499,20 +581,22 @@ export default function Dashboard() {
         {/* ========================================================= */}
         {/* MAIN VIEWPORT STAGE CANVAS                                */}
         {/* ========================================================= */}
-        <section className="flex-1 min-h-0 w-full relative flex flex-col overflow-hidden bg-canvas">
+        <section className="flex-1 min-h-0 w-full relative flex flex-col overflow-hidden">
           {/* 1. PERSISTENT CHAT VIEW: Kept mounted in background so active SSE stream or PDF preview is preserved */}
           <div
             className={`h-full w-full ${
               activeSection === "chat" ? "flex flex-col flex-1 min-h-0" : "hidden"
             }`}
           >
-            <ChatView />
+            <WorkspaceErrorBoundary>
+              <ChatView />
+            </WorkspaceErrorBoundary>
           </div>
 
           {/* 2. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS, OVERVIEW) */}
           {activeSection !== "chat" && (
             <div
-              className="flex-1 min-h-0 w-full relative overflow-y-auto overscroll-contain custom-scrollbar"
+              className="flex-1 min-h-0 w-full relative overflow-y-auto overscroll-contain custom-scrollbar rounded-2xl border border-border-subtle bg-surface shadow-xs"
               style={{ willChange: "scroll-position" }}
               data-lenis-prevent
             >
@@ -534,7 +618,7 @@ export default function Dashboard() {
             </div>
           )}
         </section>
-      </motion.main>
+      </main>
 
       {/* ========================================================= */}
       {/* CORNER UPLOADING STATUS CARD                              */}
@@ -603,6 +687,62 @@ export default function Dashboard() {
         activeSection={activeSection}
         onNavigate={navigateToPage}
       />
-    </div>
+
+      {/* Non-Intrusive Bottom-Right Profile Completion Nudge */}
+      <AnimatePresence>
+        {showPersonalizationNudge && (
+          <motion.div
+            initial={{ opacity: 0, y: 12, scale: 0.97 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.97 }}
+            transition={{ duration: 0.2, ease: "easeOut" }}
+            className="fixed bottom-5 right-5 z-40 max-w-xs rounded-2xl border border-border-subtle bg-surface/95 backdrop-blur-md p-4 shadow-lg space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-1">
+                <h3 className="text-xs font-bold text-text-primary">
+                  Personalize your AI answers
+                </h3>
+                <p className="text-[11px] text-text-secondary leading-relaxed">
+                  Tell NexusNode your role and qualification so explanations match your level.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDismissNudge}
+                className="p-1 rounded-lg text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer shrink-0"
+                title="Later"
+                aria-label="Dismiss profile nudge"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsPersonalizationModalOpen(true)}
+                className="flex-1 py-1.5 px-3 rounded-xl bg-accent text-accent-fg text-xs font-semibold hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                Complete Profile
+              </button>
+              <button
+                type="button"
+                onClick={handleDismissNudge}
+                className="py-1.5 px-2.5 rounded-xl text-xs font-semibold text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
+              >
+                Later
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <ProfilePersonalizationModal
+        isOpen={isPersonalizationModalOpen}
+        onClose={() => setIsPersonalizationModalOpen(false)}
+      />
+      </div>
+    </WorkspaceErrorBoundary>
   );
 }

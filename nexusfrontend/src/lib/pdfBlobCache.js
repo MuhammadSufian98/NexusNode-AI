@@ -1,5 +1,6 @@
 import { getPdfArrayBuffer, invalidatePdfCache, clearPdfCache } from "@/lib/pdfCache";
 
+const MAX_BLOB_CACHE_ENTRIES = 12;
 const blobCache = new Map();
 
 /**
@@ -17,7 +18,10 @@ export async function getPdfBlobUrl({
   }
 
   if (!forceRefresh && blobCache.has(cacheKey)) {
-    return blobCache.get(cacheKey);
+    const existing = blobCache.get(cacheKey);
+    blobCache.delete(cacheKey);
+    blobCache.set(cacheKey, existing);
+    return existing;
   }
 
   const arrayBuffer = await getPdfArrayBuffer({
@@ -37,10 +41,38 @@ export async function getPdfBlobUrl({
     } catch {
       // ignore
     }
+    blobCache.delete(cacheKey);
+  }
+
+  if (blobCache.size >= MAX_BLOB_CACHE_ENTRIES) {
+    const oldestKey = blobCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestUrl = blobCache.get(oldestKey);
+      if (oldestUrl) {
+        try {
+          URL.revokeObjectURL(oldestUrl);
+        } catch {
+          // ignore
+        }
+      }
+      blobCache.delete(oldestKey);
+    }
   }
 
   blobCache.set(cacheKey, newBlobUrl);
   return newBlobUrl;
+}
+
+export function clearPdfBlobCache() {
+  for (const url of blobCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+  blobCache.clear();
+  clearPdfCache();
 }
 
 export function invalidatePdfBlob(documentId) {

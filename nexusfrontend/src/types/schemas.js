@@ -1,7 +1,4 @@
-/**
- * @file Unified application schemas, JSDoc type contracts, default initializers,
- * and formatters/validators for NexusNode AI.
- */
+import { normalizeMathGlyphs } from "@/utils/chatUtils";
 
 // =============================================================================
 // JSDOC TYPE DEFINITIONS (TypeScript IDE Contracts)
@@ -120,6 +117,9 @@ export const DEFAULT_DOCUMENT = Object.freeze({
   indexedPageCount: 0,
   vectorTier: "100%",
   indexingProgress: 100,
+  embeddedChunks: 0,
+  totalChunks: 0,
+  uploadProgress: 0,
   uploadedAt: new Date().toISOString(),
   status: "ready",
   errorMessage: "",
@@ -212,9 +212,15 @@ export function createInitialDocument(overrides = {}) {
     indexedPageCount: typeof overrides.indexedPageCount === "number" ? overrides.indexedPageCount : totalPages,
     vectorTier: overrides.vectorTier || "100%",
     indexingProgress: typeof overrides.indexingProgress === "number" ? overrides.indexingProgress : 100,
+    embeddedChunks: typeof overrides.embeddedChunks === "number" ? overrides.embeddedChunks : 0,
+    totalChunks: typeof overrides.totalChunks === "number" ? overrides.totalChunks : 0,
+    uploadProgress: typeof overrides.uploadProgress === "number" ? overrides.uploadProgress : 0,
     uploadedAt: overrides.uploadedAt || overrides.createdAt || now,
     status: overrides.status || DEFAULT_DOCUMENT.status,
     errorMessage: overrides.errorMessage || "",
+    suggestedQuestions: Array.isArray(overrides.suggestedQuestions)
+      ? overrides.suggestedQuestions.map((q) => normalizeMathGlyphs(String(q || "")))
+      : [],
     ...overrides,
   };
 }
@@ -364,12 +370,28 @@ export function formatDocument(raw) {
     totalPageCount: totalPages,
     indexedPageCount: typeof raw.indexedPageCount === "number" ? raw.indexedPageCount : totalPages,
     vectorTier: raw.vectorTier || "100%",
-    indexingProgress: typeof raw.indexingProgress === "number" ? raw.indexingProgress : 100,
+    indexingProgress: typeof raw.indexingProgress === "number" ? raw.indexingProgress : (raw.status === "ready" ? 100 : 0),
+    embeddedChunks:
+      typeof raw.embeddedChunks === "number"
+        ? raw.embeddedChunks
+        : typeof raw.processedChunks === "number"
+        ? raw.processedChunks
+        : 0,
+    totalChunks:
+      typeof raw.totalChunks === "number"
+        ? raw.totalChunks
+        : typeof raw.chunkCount === "number"
+        ? raw.chunkCount
+        : 0,
+    uploadProgress: typeof raw.uploadProgress === "number" ? raw.uploadProgress : 0,
     uploadedAt: raw.uploadedAt || raw.createdAt || new Date().toISOString(),
-    status: ["ready", "pending", "processing", "error"].includes(raw.status)
+    status: ["ready", "pending", "processing", "chunking", "uploading", "failed", "error"].includes(raw.status)
       ? raw.status
       : "ready",
     errorMessage: raw.errorMessage || "",
+    suggestedQuestions: Array.isArray(raw.suggestedQuestions)
+      ? raw.suggestedQuestions.map((q) => normalizeMathGlyphs(String(q || "")))
+      : [],
   });
 }
 

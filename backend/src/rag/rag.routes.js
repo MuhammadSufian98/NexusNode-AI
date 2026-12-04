@@ -1,17 +1,37 @@
 import { Router } from "express";
 import multer from "multer";
 import { requireAuth } from "../auth/auth.controller.js";
+import { createRateLimiter } from "../middleware/rateLimit.middleware.js";
 import {
   uploadAndProcessPDF,
   expandVectorTier,
   searchChunks,
   listDocuments,
+  getDocumentSuggestions,
   deleteDocument,
   streamDocumentPdf,
   getDocumentPagePreview,
 } from "./rag.controller.js";
+import {
+  listDocumentGroups,
+  createDocumentGroup,
+  updateDocumentGroup,
+  deleteDocumentGroup,
+} from "./documentGroups.controller.js";
 
 const router = Router();
+
+const uploadLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  max: 15,
+  message: "Upload rate limit exceeded. Please wait before uploading more documents.",
+});
+
+const searchLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: "Search rate limit exceeded. Please slow down.",
+});
 
 // Multer upload middleware wrapper with security constraints
 const uploadSinglePDF = (req, res, next) => {
@@ -56,15 +76,22 @@ const uploadSinglePDF = (req, res, next) => {
   });
 };
 
-router.post("/upload", requireAuth, uploadSinglePDF, uploadAndProcessPDF);
+router.post("/upload", requireAuth, uploadLimiter, uploadSinglePDF, uploadAndProcessPDF);
 router.post("/documents/:id/expand-vector-tier", requireAuth, expandVectorTier);
-router.post("/search", requireAuth, searchChunks);
+router.post("/search", requireAuth, searchLimiter, searchChunks);
 router.get("/documents", requireAuth, listDocuments);
+router.get("/documents/:id/suggestions", requireAuth, getDocumentSuggestions);
 // Page-specific Cloudinary image rasterization endpoint
 router.get("/documents/:id/page-preview", requireAuth, getDocumentPagePreview);
 // Neutral preview endpoint (does not end in .pdf to avoid IDM URL pattern matching)
 router.get("/documents/:id/preview-stream", requireAuth, streamDocumentPdf);
 router.get("/documents/:id/view-pdf", requireAuth, streamDocumentPdf);
 router.delete("/documents/:id", requireAuth, deleteDocument);
+
+// Document Groups CRUD
+router.get("/groups", requireAuth, listDocumentGroups);
+router.post("/groups", requireAuth, createDocumentGroup);
+router.patch("/groups/:id", requireAuth, updateDocumentGroup);
+router.delete("/groups/:id", requireAuth, deleteDocumentGroup);
 
 export default router;

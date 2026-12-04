@@ -2,6 +2,7 @@ import {
   getRequest,
   patchRequest,
   postRequest,
+  putRequest,
   uploadRequest,
   deleteRequest,
 } from "@/lib/httpClient";
@@ -46,12 +47,20 @@ export async function changePassword({ currentPassword, newPassword }) {
   });
 }
 
+/**
+ * Save or update user RAG personalization (role, field, qualification)
+ */
+export async function updatePersonalization(personalization) {
+  return putRequest("/api/profile/personalization", personalization);
+}
+
 export const profileApi = {
   getProfile,
   updateProfile,
   uploadAvatar,
   deleteAvatar,
   changePassword,
+  updatePersonalization,
 };
 
 export default profileApi;

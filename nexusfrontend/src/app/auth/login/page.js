@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { useAuth } from "@/store/authStore";
 import Image from "next/image";
@@ -10,11 +11,24 @@ import SignupForm from "@/components/auth/SignupForm";
 import ThemeToggle from "@/components/ThemeToggle";
 import { CheckCircle2 } from "lucide-react";
 
+const AuthViewSync = ({ switchView }) => {
+  const searchParams = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get("view") === "signup") {
+      switchView("signup");
+    }
+  }, [searchParams, switchView]);
+  return null;
+};
+
 const AuthPage = () => {
   const { authView, switchView } = useAuth();
 
   return (
     <div className="auth-page-root relative h-screen max-h-screen w-full bg-canvas text-text-primary overflow-hidden flex flex-col transition-colors duration-200">
+      <Suspense fallback={null}>
+        <AuthViewSync switchView={switchView} />
+      </Suspense>
       {/* --- LIGHTWEIGHT CSS NEURAL MESH BACKGROUND --- */}
       <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">
         <div className="absolute top-[-10%] left-[-10%] w-[45%] h-[45%] bg-[var(--color-accent)]/15 blur-[120px] rounded-full" />

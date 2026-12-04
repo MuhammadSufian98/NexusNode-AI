@@ -2,10 +2,10 @@
 
 import { create } from "zustand";
 import { createInitialOverview } from "@/types/schemas";
+import { overviewApi } from "@/services/overviewApi";
 
 /**
  * Domain store for Overview Analytics and Dashboard Metrics
- * Client-side overview metrics are derived dynamically from useDocumentStore and useChatStore.
  */
 export const useOverviewStore = create((set, get) => ({
   overviewData: createInitialOverview(),
@@ -18,8 +18,17 @@ export const useOverviewStore = create((set, get) => ({
     })),
 
   fetchOverviewData: async () => {
-    // Client metrics are computed dynamically in OverviewView without hitting the missing backend endpoint.
-    return get().overviewData;
+    set({ isLoading: true });
+    try {
+      const payload = await overviewApi.getOverviewStats();
+      const stats = payload?.data || payload || {};
+      const nextOverview = createInitialOverview(stats);
+      set({ overviewData: nextOverview, isLoading: false });
+      return nextOverview;
+    } catch {
+      set({ isLoading: false });
+      return get().overviewData;
+    }
   },
 }));
 

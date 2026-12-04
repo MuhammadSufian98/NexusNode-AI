@@ -4,21 +4,8 @@ import { create } from "zustand";
 
 export const VALID_PAGES = ["overview", "chat", "documents", "profile", "settings"];
 
-const getInitialPage = () => {
-  if (typeof window !== "undefined") {
-    try {
-      const page = new URLSearchParams(window.location.search).get("page");
-      if (page && (VALID_PAGES.includes(page) || page === "dashboard")) {
-        return page === "dashboard" ? "overview" : page;
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return "chat";
-};
-
-const initialPage = getInitialPage();
+// Deterministic initial page for SSR/client hydration parity; syncFromUrl() updates on mount.
+const initialPage = "chat";
 
 /**
  * Navigation and UI Store for application-wide UI state
@@ -37,6 +24,39 @@ export const useUiStore = create((set, get) => ({
     confirmAction: false,
   },
   modalData: {},
+
+  // Global PDF Focus Mode (hides app sidebar & header across Dashboard)
+  isPdfFocusMode: false,
+  setIsPdfFocusMode: (isPdfFocusMode) =>
+    set({ isPdfFocusMode: Boolean(isPdfFocusMode) }),
+
+  // Persistent Atomic PDF Citation Preview State
+  pdfPreview: {
+    isOpen: false,
+    documentId: null,
+    fileName: null,
+    pageNumber: 1,
+    snippet: "",
+    activeCitation: null,
+  },
+
+  openCitationPreview: (citation) =>
+    set({
+      pdfPreview: {
+        isOpen: true,
+        documentId: citation?.documentId || null,
+        fileName: citation?.documentName || citation?.fileName || "Document.pdf",
+        pageNumber: Number(citation?.pageNumber) || 1,
+        snippet: citation?.text || citation?.textSnippet || citation?.snippet || "",
+        activeCitation: citation || null,
+      },
+    }),
+
+  closeCitationPreview: () =>
+    set((state) => ({
+      isPdfFocusMode: false,
+      pdfPreview: { ...state.pdfPreview, isOpen: false },
+    })),
 
   // Navigation Actions
   setActiveSection: (section) => get().navigateToPage(section),
@@ -108,6 +128,7 @@ export const useUiStore = create((set, get) => ({
 
   closeAllModals: () =>
     set({
+      isPdfFocusMode: false,
       modals: {
         pdfViewer: false,
         errorDetails: false,

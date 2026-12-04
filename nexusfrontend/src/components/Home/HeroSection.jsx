@@ -93,7 +93,7 @@ export default function HeroSection() {
             <button
               type="button"
               onClick={() =>
-                router.push(user ? "/dashboard?page=overview" : "/auth/register")
+                router.push(user ? "/dashboard?page=overview" : "/auth/login?view=signup")
               }
               className="h-11 px-6 rounded-full bg-accent text-accent-fg text-sm font-semibold shadow-sm hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer flex items-center gap-2"
             >

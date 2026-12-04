@@ -1,3 +1,5 @@
-import DocumentsView from "@/components/dashboard/DocumentsView";
+import { redirect } from "next/navigation";
 
-export default DocumentsView;
+export default function DashboardDocumentsRedirect() {
+  redirect("/dashboard?page=documents");
+}

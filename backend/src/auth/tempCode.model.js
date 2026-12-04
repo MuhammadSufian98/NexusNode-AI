@@ -15,6 +15,20 @@ const tempCodeSchema = new mongoose.Schema(
       minlength: 6,
       maxlength: 6,
     },
+    purpose: {
+      type: String,
+      enum: ["signup", "password_reset"],
+      default: "signup",
+      index: true,
+    },
+    attempts: {
+      type: Number,
+      default: 0,
+    },
+    verified: {
+      type: Boolean,
+      default: false,
+    },
     expiresAt: {
       type: Date,
       required: true,
@@ -23,6 +37,8 @@ const tempCodeSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+tempCodeSchema.index({ email: 1, purpose: 1 });
 
 const TempCode = mongoose.model("TempCode", tempCodeSchema);
 

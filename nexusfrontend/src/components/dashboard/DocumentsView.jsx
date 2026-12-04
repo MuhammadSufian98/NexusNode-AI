@@ -28,7 +28,7 @@ const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
   ssr: false,
 });
 
-const MAX_PDF_BYTES = 50 * 1024 * 1024; // 50MB
+const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10MB
 
 const containerVariants = {
   initial: { opacity: 0 },
@@ -58,8 +58,19 @@ const DocumentCard = React.memo(function DocumentCard({
   const [isExpanding, setIsExpanding] = useState(false);
   const docId = doc.id || doc._id;
   const isReady = doc.status === "ready";
-  const isFailed = doc.status === "failed";
-  const isProcessing = doc.status === "processing";
+  const isFailed = doc.status === "failed" || doc.status === "error";
+  const isUploadingDoc = doc.status === "uploading";
+  const isProcessing =
+    doc.status === "processing" ||
+    doc.status === "pending" ||
+    doc.status === "chunking";
+  const embeddedChunks = Number(doc.embeddedChunks) || 0;
+  const totalChunks = Number(doc.totalChunks) || 0;
+  const rawPct =
+    totalChunks > 0
+      ? Math.round((embeddedChunks / totalChunks) * 100)
+      : Number(doc.indexingProgress) || 0;
+  const pct = Math.min(100, Math.max(0, rawPct));
   const isPartialTier =
     isReady &&
     doc.vectorTier &&
@@ -88,9 +99,11 @@ const DocumentCard = React.memo(function DocumentCard({
         }
       }}
       className={`border rounded-xl p-3.5 flex flex-col justify-between transition-colors group relative min-h-[178px] shadow-xs ${
+        !isReady ? "opacity-65 pointer-events-none cursor-not-allowed" : "cursor-pointer"
+      } ${
         isFailed
           ? "border-rose-500/30 bg-rose-500/10"
-          : "border-border-subtle bg-surface hover:bg-surface-elevated/40 hover:border-border-subtle cursor-pointer"
+          : "border-border-subtle bg-surface hover:bg-surface-elevated/40 hover:border-border-subtle"
       }`}
     >
       <div>
@@ -126,16 +139,27 @@ const DocumentCard = React.memo(function DocumentCard({
                 </span>
               </div>
             )}
+            {isUploadingDoc && (
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-accent-soft border border-accent/30 text-accent">
+                <Loader2 size={10} className="animate-spin" />
+                <span className="font-mono text-[9px] font-bold uppercase tabular-nums">
+                  Uploading {doc.uploadProgress || 0}%...
+                </span>
+              </div>
+            )}
             {isProcessing && (
               <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-500">
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-                <span className="font-mono text-[9px] font-bold uppercase">
-                  Processing Passages
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+                <span className="font-mono text-[9px] font-bold tabular-nums truncate max-w-[160px]">
+                  Embedding {embeddedChunks} / {totalChunks > 0 ? totalChunks : "?"} chunks ({pct}%)
                 </span>
               </div>
             )}
             {isFailed && (
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500">
+              <div
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-rose-500"
+                title={doc.errorMessage || "Upload or indexing failed"}
+              >
                 <AlertTriangle size={10} />
                 <span className="font-mono text-[9px] font-bold uppercase">
                   Error
@@ -166,28 +190,37 @@ const DocumentCard = React.memo(function DocumentCard({
           </div>
         </div>
 
+        {isFailed && doc.errorMessage && (
+          <p className="mt-1.5 text-[10px] text-rose-500 font-medium line-clamp-2 leading-snug">
+            {doc.errorMessage}
+          </p>
+        )}
+
         {/* Tier Expansion Strip for large PDFs */}
         {isPartialTier && (
-          <div className="mt-2.5 flex items-center justify-between gap-1.5 p-1.5 bg-surface-elevated border border-border-subtle rounded-xl">
-            <div className="flex items-center gap-1 text-text-muted font-mono text-[9px] font-semibold truncate">
-              <span>{doc.indexedPageCount || 0}/{doc.totalPageCount || doc.pages || 1} pgs</span>
+          <div className="mt-2.5 flex items-center justify-between gap-2 p-2 bg-surface-elevated border border-border-subtle rounded-xl">
+            <div className="flex items-center gap-1 text-text-secondary font-mono text-[9px] font-semibold truncate">
+              <span>
+                Indexed {doc.vectorTier} • p.1–{doc.indexedPageCount || 0} of{" "}
+                {doc.totalPageCount || doc.pages || 1}
+              </span>
             </div>
             <button
               type="button"
               onClick={handleExpandTier}
               disabled={isExpanding}
-              className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[9px] font-mono font-bold bg-surface hover:bg-surface-elevated text-text-primary border border-border-subtle disabled:opacity-50 cursor-pointer active:scale-95 transition-all shadow-xs shrink-0"
-              title="Index next tier into vector memory"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold border border-accent/50 text-accent hover:bg-accent hover:text-accent-fg disabled:opacity-50 cursor-pointer active:scale-95 transition-all shrink-0"
+              title="Index next 25% of pages into vector memory"
             >
               {isExpanding ? (
                 <>
-                  <Loader2 size={10} className="animate-spin text-amber-400" />
-                  <span>Indexing...</span>
+                  <Loader2 size={10} className="animate-spin" />
+                  <span>Indexing next 25%...</span>
                 </>
               ) : (
                 <>
                   <Plus size={10} />
-                  <span>+ Index More Pages</span>
+                  <span>Index +25%</span>
                 </>
               )}
             </button>
@@ -237,7 +270,9 @@ const DocumentCard = React.memo(function DocumentCard({
               e.stopPropagation();
               onDeleteDoc(docId);
             }}
-            className="p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft transition-colors cursor-pointer active:scale-[0.98]"
+            className={`p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft transition-colors cursor-pointer active:scale-[0.98] ${
+              isFailed ? "pointer-events-auto" : ""
+            }`}
             title="Delete Document"
           >
             <Trash2 size={13} />
@@ -253,7 +288,7 @@ const EMPTY_ARRAY = [];
 export function DocumentsView() {
   const rawDocuments = useDocumentStore((state) => state.documents);
   const documents = rawDocuments || EMPTY_ARRAY;
-  const uploadDocAction = useDocumentStore((state) => state.handleFileUpload);
+  const uploadDocuments = useDocumentStore((state) => state.uploadDocuments);
   const deleteDocAction = useDocumentStore((state) => state.handleDeleteDoc);
   const expandVectorTier = useDocumentStore((state) => state.expandVectorTier);
   const selectDocument = useDocumentStore((state) => state.selectDocument);
@@ -263,12 +298,7 @@ export function DocumentsView() {
   const setActiveSection = useUiStore((state) => state.setActiveSection);
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [viewerConfig, setViewerConfig] = useState({
-    isOpen: false,
-    documentId: "",
-    name: "",
-    pageCount: 0,
-  });
+  const [activeDoc, setActiveDoc] = useState(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dragCounter, setDragCounter] = useState(0);
   const fileInputRef = useRef(null);
@@ -284,68 +314,63 @@ export function DocumentsView() {
     }
   };
 
-  const validateAndProcessFile = useCallback(
-    async (file) => {
-      if (!file) return;
+  const validateAndQueueFiles = useCallback(
+    async (files) => {
+      const validFiles = [];
 
-      if (file.size === 0) {
-        toast.error(`"${file.name || "File"}" is empty (0 bytes) and cannot be ingested.`);
-        return;
+      for (const file of files) {
+        if (!file) continue;
+
+        if (file.size === 0) {
+          toast.error(`"${file.name || "File"}" is empty (0 bytes) and cannot be ingested.`);
+          continue;
+        }
+
+        const isPdf =
+          file.type === "application/pdf" ||
+          file.name.toLowerCase().endsWith(".pdf");
+
+        if (!isPdf) {
+          toast.error(`"${file.name}": Invalid file format. Please upload a PDF document.`);
+          continue;
+        }
+
+        if (file.size > MAX_PDF_BYTES) {
+          toast.error(`"${file.name}" exceeds maximum allowed size (10MB).`);
+          continue;
+        }
+
+        const isValidMagic = await verifyPdfMagicBytes(file);
+        if (!isValidMagic) {
+          toast.error(`"${file.name}" is not a valid PDF document (corrupt or disguised header).`);
+          continue;
+        }
+
+        validFiles.push(file);
       }
 
-      const isPdf =
-        file.type === "application/pdf" ||
-        file.name.toLowerCase().endsWith(".pdf");
-
-      if (!isPdf) {
-        toast.error(`"${file.name}": Invalid file format. Please upload a PDF document.`);
-        return;
+      if (validFiles.length > 0) {
+        await uploadDocuments(validFiles);
       }
-
-      if (file.size > MAX_PDF_BYTES) {
-        toast.error(`"${file.name}" exceeds maximum allowed size (50MB).`);
-        return;
-      }
-
-      const isValidMagic = await verifyPdfMagicBytes(file);
-      if (!isValidMagic) {
-        toast.error(`"${file.name}" is not a valid PDF document (corrupt or disguised header).`);
-        return;
-      }
-
-      uploadDocAction(file);
     },
-    [uploadDocAction]
+    [uploadDocuments]
   );
 
   const handleFileInputChange = async (e) => {
     const files = Array.from(e.target.files || []);
-    for (const file of files) {
-      await validateAndProcessFile(file);
-    }
     e.target.value = "";
+    if (files.length > 0) {
+      await validateAndQueueFiles(files);
+    }
   };
 
   const handleOpenViewer = useCallback((doc) => {
     if (!doc) return;
-    const docId = doc._id || doc.id;
-    if (!docId) return;
-
-    setViewerConfig({
-      isOpen: true,
-      documentId: String(docId),
-      name: doc.name || doc.fileName || doc.title || "document.pdf",
-      pageCount: Number(doc.pages || doc.totalPageCount || 0),
-    });
+    setActiveDoc(doc);
   }, []);
 
   const handleCloseViewer = useCallback(() => {
-    setViewerConfig({
-      isOpen: false,
-      documentId: "",
-      name: "",
-      pageCount: 0,
-    });
+    setActiveDoc(null);
   }, []);
 
   const filteredDocs = useMemo(() => {
@@ -393,9 +418,7 @@ export function DocumentsView() {
 
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length > 0) {
-      for (const file of files) {
-        await validateAndProcessFile(file);
-      }
+      await validateAndQueueFiles(files);
     }
   };
 
@@ -490,7 +513,7 @@ export function DocumentsView() {
                 Drop your PDF document here
               </p>
               <p className="text-xs text-text-muted font-medium">
-                Maximum file size: 50MB (PDF only)
+                Maximum file size: 10MB (PDF only)
               </p>
             </motion.div>
           )}
@@ -540,14 +563,8 @@ export function DocumentsView() {
         </div>
       </div>
 
-      {/* PDF VIEWER MODAL */}
-      <PdfViewer
-        isOpen={viewerConfig.isOpen}
-        onClose={handleCloseViewer}
-        documentId={viewerConfig.documentId}
-        fileName={viewerConfig.name}
-        pageCount={viewerConfig.pageCount}
-      />
+      {/* PDF VIEWER MODAL (Outside animated list) */}
+      <PdfViewer doc={activeDoc} onClose={handleCloseViewer} />
     </motion.div>
   );
 }

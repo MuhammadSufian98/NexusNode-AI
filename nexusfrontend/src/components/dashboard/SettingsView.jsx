@@ -117,6 +117,7 @@ export function SettingsView() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [confirmPurgeText, setConfirmPurgeText] = useState("");
   const [showPurgePrompt, setShowPurgePrompt] = useState(false);
+  const [showClearLogsPrompt, setShowClearLogsPrompt] = useState(false);
 
   useEffect(() => {
     loadSettings();
@@ -142,9 +143,10 @@ export function SettingsView() {
   };
 
   const handleResetHistory = async () => {
-    if (!window.confirm("Clear all active chat logs across all documents?"))
-      return;
-    await clearChatLogs();
+    const success = await clearChatLogs();
+    if (success) {
+      setShowClearLogsPrompt(false);
+    }
   };
 
   const handleReindex = async () => {
@@ -681,20 +683,39 @@ export function SettingsView() {
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleResetHistory}
-                      disabled={resetting}
-                      className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-lg text-xs font-medium text-text-primary active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
-                    >
-                      {resetting && (
-                        <Loader2
-                          size={12}
-                          className="animate-spin text-accent"
-                        />
-                      )}
-                      <span>{resetting ? "Purging..." : "Clear Chats"}</span>
-                    </button>
+                    {!showClearLogsPrompt ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowClearLogsPrompt(true)}
+                        disabled={resetting}
+                        className="self-start flex items-center gap-1.5 px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle rounded-lg text-xs font-medium text-text-primary active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 size={12} />
+                        <span>Clear Chats</span>
+                      </button>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={handleResetHistory}
+                          disabled={resetting}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-50 cursor-pointer"
+                        >
+                          {resetting && (
+                            <Loader2 size={12} className="animate-spin" />
+                          )}
+                          <span>{resetting ? "Purging..." : "Confirm Clear"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowClearLogsPrompt(false)}
+                          disabled={resetting}
+                          className="px-3 py-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-secondary rounded-lg text-xs font-medium cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 

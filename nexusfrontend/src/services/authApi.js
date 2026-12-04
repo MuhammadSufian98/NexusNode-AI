@@ -6,16 +6,59 @@ import {
   uploadRequest,
 } from "@/lib/httpClient";
 
+export async function checkUsernameAvailability(username) {
+  return getRequest("/api/auth/check-username", { username });
+}
+
 export async function verifyEmailOtp(email) {
   return postRequest("/api/auth/verify-email", { email });
 }
 
-export async function registerUser({ email, password, full_name, code }) {
-  return postRequest("/api/auth/register", { email, password, full_name, code });
+export async function verifySignupOtp({ email, code }) {
+  return postRequest("/api/auth/verify-signup-otp", { email, code });
 }
 
-export async function loginUser({ email, password }) {
-  return postRequest("/api/auth/login", { email, password });
+export async function registerUser({
+  email,
+  password,
+  full_name,
+  username,
+  code,
+  personalization,
+}) {
+  return postRequest("/api/auth/register", {
+    email,
+    password,
+    full_name,
+    ...(username ? { username } : {}),
+    code,
+    ...(personalization ? { personalization } : {}),
+  });
+}
+
+export async function loginUser({ identifier, email, password }) {
+  const idValue = String(identifier ?? email ?? "").trim();
+  return postRequest("/api/auth/login", {
+    identifier: idValue,
+    email: idValue,
+    password,
+  });
+}
+
+export async function forgotPassword(email) {
+  return postRequest("/api/auth/forgot-password", { email });
+}
+
+export async function verifyResetOtp({ email, code }) {
+  return postRequest("/api/auth/verify-reset-otp", { email, code });
+}
+
+export async function resetPassword({ resetToken, newPassword, email }) {
+  return postRequest("/api/auth/reset-password", {
+    resetToken,
+    newPassword,
+    ...(email ? { email } : {}),
+  });
 }
 
 export async function getCurrentUser() {
@@ -41,9 +84,14 @@ export async function deleteUserAvatar() {
 }
 
 export const authApi = {
+  checkUsernameAvailability,
   verifyEmailOtp,
+  verifySignupOtp,
   registerUser,
   loginUser,
+  forgotPassword,
+  verifyResetOtp,
+  resetPassword,
   getCurrentUser,
   logoutUser,
   updateUserProfile,

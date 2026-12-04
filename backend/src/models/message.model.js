@@ -2,6 +2,12 @@ import mongoose from "mongoose";
 
 const citationSchema = new mongoose.Schema(
   {
+    citationNumber: {
+      type: Number,
+    },
+    chunkId: {
+      type: String,
+    },
     documentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Document",
@@ -18,6 +24,9 @@ const citationSchema = new mongoose.Schema(
     pageNumber: {
       type: Number,
       default: 1,
+    },
+    text: {
+      type: String,
     },
     textSnippet: {
       type: String,

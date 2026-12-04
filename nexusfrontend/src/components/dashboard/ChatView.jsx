@@ -8,16 +8,15 @@ import React, {
   useMemo,
 } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import Image from "next/image";
 import {
-  Bot,
-  User,
   ArrowUp,
   Folder,
   FileText,
   Upload,
   ChevronLeft,
   ChevronDown,
-  Sparkles,
+  ArrowUpRight,
   BookOpen,
   Trash2,
   MessageSquare,
@@ -31,9 +30,26 @@ import {
   PanelLeftClose,
   Plus,
   ArrowLeftRight,
+  Loader2,
+  Mic,
+  MicOff,
+  Paperclip,
+  Volume2,
+  Square,
+  Layers,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
 import { extractRawText } from "@/utils/textSanitizers";
+import {
+  normalizeMathGlyphs,
+  copyRichMessage,
+} from "@/utils/chatUtils";
+import { useTypewriterStream } from "@/hooks/useTypewriterStream";
+import { useSpeechController } from "@/hooks/useSpeechReader";
+import ChatExportMenu from "@/components/dashboard/ChatExportMenu";
+import DocumentScopePopover from "@/components/dashboard/DocumentScopePopover";
+import { prefetchPdf } from "@/lib/pdfCache";
 import dynamic from "next/dynamic";
 
 const InlinePdfPreviewPane = dynamic(
@@ -163,22 +179,115 @@ const CustomCodeBlock = ({ className, children, ...props }) => {
 // -------------------------------------------------------------
 // DELIMITER NORMALIZER (LaTeX & Citation Pills)
 // -------------------------------------------------------------
-function normalizeMessageContent(text) {
+function normalizeMessageContent(text, allowCitations = true) {
   if (!text || typeof text !== "string") return "";
 
+  // 0. Normalize Unicode mathematical glyphs & repair legacy kerning artifacts
+  let processed = normalizeMathGlyphs(text);
+
   // 1. Normalize block math \[ ... \] to $$ ... $$
-  let processed = text.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => `$$\n${formula.trim()}\n$$`);
+  processed = processed.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => `$$\n${formula.trim()}\n$$`);
 
   // 2. Normalize inline math \( ... \) to $ ... $
   processed = processed.replace(/\\\(([\s\S]*?)\\\)/g, (match, formula) => `$${formula.trim()}$`);
 
-  // 3. Normalize CJK/Chinese citation brackets 【1】 to [$1](#citation-$1)
-  processed = processed.replace(/【(\d+)】/g, "[$1](#citation-$1)");
+  // 3. Wrap bare \begin{bmatrix}...\end{bmatrix} or \begin{pmatrix}...\end{pmatrix} in $$...$$ if not already delimited
+  processed = processed.replace(
+    /(?<!\$\$[\s\S]{0,10})\\begin\{(bmatrix|pmatrix)\}([\s\S]*?)\\end\{\1\}(?![\s\S]{0,10}\$\$)/g,
+    (match) => `$$\n${match.trim()}\n$$`
+  );
 
-  // 4. Normalize standalone numeric brackets [1] to [$1](#citation-$1)
-  processed = processed.replace(/(?<!\[|!|#)\[(\d+)\](?!\(|\:)/g, "[$1](#citation-$1)");
+  // 4. Normalize all [N](#citation-N) and 【N】 links into clean [N] tokens BEFORE rendering
+  //    so ReactMarkdown never greedily spans text-accent across surrounding prose.
+  processed = processed.replace(/\[(\d+)\]\(#citation-\d+\)/g, "[$1]");
+  processed = processed.replace(/【(\d+)】/g, "[$1]");
+
+  if (!allowCitations) {
+    // Hold back inline citation pills while typewriter rendering is still in progress
+    processed = processed.replace(/(?<!\[|!|#)\[(\d+)\](?!\(|\:)/g, "");
+  }
 
   return processed;
+}
+
+/**
+ * Non-greedy per-token citation pill renderer.
+ * Splits text nodes by /(\[\d+\])/g so ONLY compact [N] badges get text-accent styling.
+ */
+function renderWithCitations(children, msg, onSelectCitationBadge, allowCitations) {
+  if (!allowCitations || children === null || children === undefined) {
+    return children;
+  }
+
+  if (typeof children === "string") {
+    const parts = children.split(/(\[\d+\])/g);
+    if (parts.length === 1) return children;
+    return parts.map((part, idx) => {
+      const match = /^\[(\d+)\]$/.exec(part);
+      if (!match) return part;
+      const citNum = parseInt(match[1], 10);
+      const citTarget =
+        msg?.citations?.[citNum - 1] ||
+        msg?.citations?.find(
+          (c) => c.citationNumber === citNum || c.index === citNum
+        );
+      const citLabel = citTarget
+        ? `${citTarget.documentName || citTarget.fileName || "Document"} • p. ${citTarget.pageNumber || 1}`
+        : `Inspect citation [${citNum}]`;
+      return (
+        <button
+          key={`cit-${citNum}-${idx}`}
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelectCitationBadge?.(citNum, msg);
+          }}
+          className="inline-flex items-center justify-center px-1.5 py-0.5 mx-0.5 text-[11px] font-mono font-semibold rounded-md bg-accent-soft text-accent border border-accent/20 hover:border-accent/40 transition-colors cursor-pointer align-baseline select-none"
+          title={citLabel}
+        >
+          <span>[{citNum}]</span>
+        </button>
+      );
+    });
+  }
+
+  if (Array.isArray(children)) {
+    return children.map((child, idx) => {
+      const rendered = renderWithCitations(child, msg, onSelectCitationBadge, allowCitations);
+      if (React.isValidElement(rendered) && rendered.key == null) {
+        return React.cloneElement(rendered, { key: `cit-node-${idx}` });
+      }
+      return rendered;
+    });
+  }
+
+  if (React.isValidElement(children)) {
+    const typeName = typeof children.type === "string" ? children.type : "";
+    const className = String(children.props?.className || "");
+    if (
+      typeName === "code" ||
+      typeName === "pre" ||
+      typeName === "button" ||
+      typeName === "a" ||
+      className.includes("katex")
+    ) {
+      return children;
+    }
+    if (children.props?.children !== undefined) {
+      return React.cloneElement(children, {
+        ...children.props,
+        children: renderWithCitations(
+          children.props.children,
+          msg,
+          onSelectCitationBadge,
+          allowCitations
+        ),
+      });
+    }
+  }
+
+  return children;
 }
 
 // -------------------------------------------------------------
@@ -342,9 +451,11 @@ const CustomCitationsAccordion = ({ citations, onSelectCitation }) => {
                   </div>
                   <p className="font-normal text-text-secondary italic">
                     &ldquo;
-                    {c.textSnippet ||
-                      c.snippet ||
-                      "Document passage extracted from source."}
+                    {normalizeMathGlyphs(
+                      c.textSnippet ||
+                        c.snippet ||
+                        "Document passage extracted from source."
+                    )}
                     &rdquo;
                   </p>
                 </div>
@@ -363,6 +474,8 @@ const CustomCitationsAccordion = ({ citations, onSelectCitation }) => {
 const MessageBubble = React.memo(
   ({
     msg,
+    user,
+    documentName,
     editingMessageId,
     editingText,
     setEditingMessageId,
@@ -370,18 +483,84 @@ const MessageBubble = React.memo(
     editMessagePrompt,
     onSelectCitation,
     onSelectCitationBadge,
+    onTypingComplete,
     isStreamingMessage = false,
+    isSpeaking = false,
+    activeWordIndex = -1,
+    speechRenderNodes = EMPTY_ARRAY,
+    onToggleSpeech,
   }) => {
     const isUser = msg.role === "user";
     const [copied, setCopied] = useState(false);
+    const proseRef = useRef(null);
+    const activeWordRef = useRef(null);
+
+    const handleToggleSpeech = () => {
+      onToggleSpeech?.(msg.id, msg.content);
+    };
+
+    useEffect(() => {
+      if (!isSpeaking || activeWordIndex < 0) return;
+      if (activeWordIndex === 0 || activeWordIndex % 8 === 0) {
+        activeWordRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }
+    }, [isSpeaking, activeWordIndex]);
+
+    const isThinking =
+      !isUser &&
+      msg.status === "thinking" &&
+      !(msg.content || "").trim();
+
+    const shouldAnimate =
+      !isUser &&
+      (msg.status === "thinking" ||
+        msg.status === "typing" ||
+        Boolean(msg.isStreaming || isStreamingMessage));
+
+    const { displayedText, isTypingComplete } = useTypewriterStream(
+      msg.content,
+      Boolean(msg.isStreaming || isStreamingMessage),
+      shouldAnimate
+    );
+
+    const isDone =
+      !isUser &&
+      !isThinking &&
+      (msg.status === "done" ||
+        (isTypingComplete && !msg.isStreaming && !isStreamingMessage));
+
+    useEffect(() => {
+      if (
+        !isUser &&
+        !isThinking &&
+        isTypingComplete &&
+        !msg.isStreaming &&
+        !isStreamingMessage &&
+        msg.status !== "done"
+      ) {
+        onTypingComplete?.(msg.id);
+      }
+    }, [
+      isUser,
+      isThinking,
+      isTypingComplete,
+      msg.isStreaming,
+      isStreamingMessage,
+      msg.status,
+      msg.id,
+      onTypingComplete,
+    ]);
 
     const normalizedContent = useMemo(() => {
-      return normalizeMessageContent(msg.content);
-    }, [msg.content]);
+      return normalizeMessageContent(displayedText, isDone);
+    }, [displayedText, isDone]);
 
     const handleCopy = async () => {
       try {
-        await navigator.clipboard.writeText(msg.content);
+        await copyRichMessage(msg.content, proseRef.current);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
       } catch (err) {
@@ -389,17 +568,26 @@ const MessageBubble = React.memo(
       }
     };
 
+    const userInitials = useMemo(() => {
+      const name = user?.full_name || user?.name || user?.email || "U";
+      const parts = String(name).trim().split(/\s+/);
+      if (parts.length >= 2) {
+        return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+      }
+      return String(name).slice(0, 2).toUpperCase();
+    }, [user]);
+
     if (isUser) {
       return (
         <motion.div
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="flex justify-end w-full"
+          className="flex items-start justify-end gap-2.5 w-full"
         >
-          <div className="flex flex-col items-end gap-1.5 max-w-[85%] sm:max-w-[75%]">
+          <div className="flex flex-col items-end gap-1.5 max-w-[82%] sm:max-w-[74%]">
             {editingMessageId === msg.id ? (
-              <div className="flex flex-col gap-2 w-full min-w-[280px]">
+              <div className="flex flex-col gap-2 w-full min-w-[260px]">
                 <textarea
                   value={editingText}
                   onChange={(e) => setEditingText(e.target.value)}
@@ -429,7 +617,7 @@ const MessageBubble = React.memo(
               </div>
             ) : (
               <div className="group/user-msg relative">
-                <div className="bg-surface-elevated text-text-primary rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.65] border border-border-subtle/50 select-text whitespace-pre-wrap font-normal">
+                <div className="bg-accent/12 text-text-primary rounded-2xl rounded-tr-xs px-4 py-2.5 text-[14.5px] leading-[1.65] border border-accent/25 select-text whitespace-pre-wrap font-normal">
                   {msg.content}
                 </div>
 
@@ -440,46 +628,123 @@ const MessageBubble = React.memo(
                     setEditingMessageId(msg.id);
                     setEditingText(msg.content);
                   }}
-                  className="opacity-0 group-hover/user-msg:opacity-100 transition-opacity duration-150 absolute -left-7 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-primary rounded-md cursor-pointer"
+                  className="opacity-100 sm:opacity-0 sm:group-hover/user-msg:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 absolute -left-7 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-text-primary rounded-md cursor-pointer"
                   title="Edit prompt"
+                  aria-label="Edit prompt"
                 >
                   <Edit3 size={13} />
                 </button>
               </div>
             )}
           </div>
+
+          {/* User Real Profile Avatar */}
+          <div className="w-7 h-7 rounded-full bg-accent-soft text-accent border border-accent/30 flex items-center justify-center relative overflow-hidden shrink-0 mt-0.5 text-[10px] font-bold select-none">
+            {user?.avatarUrl || user?.avatar ? (
+              <Image
+                src={user.avatarUrl || user.avatar}
+                alt={user.name || "User"}
+                fill
+                sizes="28px"
+                className="object-cover"
+                unoptimized
+              />
+            ) : (
+              <span>{userInitials}</span>
+            )}
+          </div>
         </motion.div>
       );
     }
 
-    // Assistant Response: Clean, borderless editorial prose directly on canvas
+    // Assistant Response: 3-Stage WhatsApp-style lifecycle
+    if (isThinking) {
+      return (
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+          className="flex gap-2.5 w-full text-text-primary items-center"
+        >
+          <div className="w-7 h-7 rounded-full bg-accent/12 border border-accent/30 flex items-center justify-center text-accent font-extrabold text-xs shrink-0 select-none">
+            N
+          </div>
+          <div
+            className="bg-surface border border-border-subtle rounded-2xl rounded-tl-xs px-4 py-3 shadow-2xs inline-flex items-center gap-1.5"
+            aria-label="Thinking"
+          >
+            <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce [animation-delay:-0.3s]" />
+            <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce [animation-delay:-0.15s]" />
+            <span className="w-1.5 h-1.5 bg-accent rounded-full animate-bounce" />
+          </div>
+        </motion.div>
+      );
+    }
+
     return (
       <motion.div
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        className="flex gap-3.5 w-full text-text-primary group/assistant"
+        className="flex gap-2.5 w-full text-text-primary group/assistant items-start"
       >
-        {/* Subtle Bot Icon Indicator */}
-        <div className="w-7 h-7 rounded-lg bg-surface border border-border-subtle flex items-center justify-center text-accent shrink-0 mt-0.5 shadow-2xs">
-          <Bot size={14} />
+        {/* Minimal Editorial 'N' Monogram Avatar */}
+        <div className="w-7 h-7 rounded-full bg-accent/12 border border-accent/30 flex items-center justify-center text-accent font-extrabold text-xs shrink-0 mt-0.5 select-none">
+          N
         </div>
 
-        <div className="flex-1 min-w-0 space-y-3">
-          {/* Prose Content (Borderless Editorial Markdown) */}
-          <div className="prose prose-sm max-w-none text-text-primary select-text">
+        <div className="flex-1 min-w-0 max-w-[92%] sm:max-w-[88%] space-y-2">
+          <div className="bg-surface border border-border-subtle rounded-2xl rounded-tl-xs px-4 py-3 shadow-2xs space-y-3">
+            {/* Prose Content (or Speech-Synced 3-Zone Progressive Highlighter while TTS plays) */}
+            <div ref={proseRef} className="prose prose-sm max-w-none text-text-primary select-text">
+            {isSpeaking && speechRenderNodes.length > 0 ? (
+              <p className="text-[15px] leading-[1.8] font-normal text-text-primary whitespace-pre-wrap">
+                {speechRenderNodes.map((node, idx) => {
+                  if (node.type === "space") {
+                    return <React.Fragment key={idx}>{node.text}</React.Fragment>;
+                  }
+                  const i = node.wordIndex;
+                  const isActiveWord = i === activeWordIndex;
+                  const isAlreadyRead = i < activeWordIndex;
+
+                  return (
+                    <span
+                      key={idx}
+                      ref={isActiveWord ? activeWordRef : undefined}
+                      className={
+                        isActiveWord
+                          ? "opacity-100 bg-accent/20 text-text-primary rounded-[4px] px-1 -mx-0.5 transition-all duration-300 ease-in-out"
+                          : isAlreadyRead
+                          ? "opacity-100 text-text-primary transition-all duration-300 ease-in-out"
+                          : "opacity-35 transition-all duration-300 ease-in-out"
+                      }
+                    >
+                      {node.word}
+                    </span>
+                  );
+                })}
+              </p>
+            ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm, remarkMath]}
               rehypePlugins={
-                isStreamingMessage
-                  ? [rehypeKatex]
-                  : [rehypeKatex, rehypeHighlight]
+                !isDone
+                  ? [[rehypeKatex, { strict: false, throwOnError: false }]]
+                  : [[rehypeKatex, { strict: false, throwOnError: false }], rehypeHighlight]
               }
               components={{
                 code: CustomCodeBlock,
                 a: ({ node, href, children, ...props }) => {
                   if (href && href.startsWith("#citation-")) {
                     const citNum = parseInt(href.replace("#citation-", ""), 10);
+                    const citTarget =
+                      msg.citations?.[citNum - 1] ||
+                      msg.citations?.find(
+                        (c) => c.citationNumber === citNum || c.index === citNum
+                      );
+                    const citLabel = citTarget
+                      ? `${citTarget.documentName || citTarget.fileName || "Document"} • p. ${citTarget.pageNumber || 1}`
+                      : `Inspect citation [${citNum}]`;
                     return (
                       <button
                         type="button"
@@ -490,7 +755,7 @@ const MessageBubble = React.memo(
                             onSelectCitationBadge(citNum, msg);
                         }}
                         className="inline-flex items-center justify-center px-1.5 py-0.5 mx-0.5 text-[11px] font-mono font-semibold rounded-md bg-accent-soft text-accent border border-accent/20 hover:border-accent/40 transition-colors cursor-pointer align-baseline select-none"
-                        title={`Inspect citation [${citNum}]`}
+                        title={citLabel}
                       >
                         <span>[{citNum}]</span>
                       </button>
@@ -508,20 +773,28 @@ const MessageBubble = React.memo(
                     </a>
                   );
                 },
-                h1: ({ node, ...props }) => (
-                  <h1 className="text-xl font-bold tracking-tight text-text-primary mt-6 mb-2" {...props} />
+                h1: ({ node, children, ...props }) => (
+                  <h1 className="text-xl font-bold tracking-tight text-text-primary mt-6 mb-2" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </h1>
                 ),
-                h2: ({ node, ...props }) => (
-                  <h2 className="text-lg font-bold tracking-tight text-text-primary mt-5 mb-2" {...props} />
+                h2: ({ node, children, ...props }) => (
+                  <h2 className="text-lg font-bold tracking-tight text-text-primary mt-5 mb-2" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </h2>
                 ),
-                h3: ({ node, ...props }) => (
-                  <h3 className="text-base font-semibold tracking-tight text-text-primary mt-4 mb-1.5" {...props} />
+                h3: ({ node, children, ...props }) => (
+                  <h3 className="text-base font-semibold tracking-tight text-text-primary mt-4 mb-1.5" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </h3>
                 ),
-                p: ({ node, ...props }) => (
+                p: ({ node, children, ...props }) => (
                   <p
                     className="text-[15px] leading-[1.7] font-normal mb-3.5 last:mb-0 text-text-primary"
                     {...props}
-                  />
+                  >
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </p>
                 ),
                 ul: ({ node, ...props }) => (
                   <ul
@@ -535,71 +808,127 @@ const MessageBubble = React.memo(
                     {...props}
                   />
                 ),
-                li: ({ node, ...props }) => (
-                  <li className="leading-[1.7]" {...props} />
+                li: ({ node, children, ...props }) => (
+                  <li className="leading-[1.7]" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </li>
                 ),
-                strong: ({ node, ...props }) => (
-                  <strong className="font-semibold text-text-primary" {...props} />
+                strong: ({ node, children, ...props }) => (
+                  <strong className="font-semibold text-text-primary" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </strong>
+                ),
+                em: ({ node, children, ...props }) => (
+                  <em className="italic" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </em>
                 ),
                 table: ({ node, ...props }) => (
                   <div className="overflow-x-auto rounded-lg border border-border-subtle my-3">
                     <table className="min-w-full text-xs text-text-primary divide-y divide-border-subtle" {...props} />
                   </div>
                 ),
-                th: ({ node, ...props }) => (
-                  <th className="px-3 py-2 text-left font-semibold bg-surface-elevated text-text-primary" {...props} />
+                th: ({ node, children, ...props }) => (
+                  <th className="px-3 py-2 text-left font-semibold bg-surface-elevated text-text-primary" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </th>
                 ),
-                td: ({ node, ...props }) => (
-                  <td className="px-3 py-2 border-t border-border-subtle text-text-secondary" {...props} />
+                td: ({ node, children, ...props }) => (
+                  <td className="px-3 py-2 border-t border-border-subtle text-text-secondary" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </td>
                 ),
-                blockquote: ({ node, ...props }) => (
-                  <blockquote className="border-l-2 border-accent/50 pl-3.5 italic text-text-secondary my-3 text-[14px]" {...props} />
+                blockquote: ({ node, children, ...props }) => (
+                  <blockquote className="border-l-2 border-accent/50 pl-3.5 italic text-text-secondary my-3 text-[14px]" {...props}>
+                    {renderWithCitations(children, msg, onSelectCitationBadge, isDone)}
+                  </blockquote>
                 ),
               }}
             >
               {normalizedContent}
             </ReactMarkdown>
+            )}
           </div>
 
-          {/* Citations Excerpts Accordion */}
-          {msg.citations && msg.citations.length > 0 && (
-            <CustomCitationsAccordion
-              citations={msg.citations}
-              onSelectCitation={onSelectCitation}
-            />
-          )}
+            {/* Citations Excerpts Accordion (Stage 3 only) */}
+            {isDone && msg.citations && msg.citations.length > 0 && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+              >
+                <CustomCitationsAccordion
+                  citations={msg.citations}
+                  onSelectCitation={onSelectCitation}
+                />
+              </motion.div>
+            )}
+          </div>
 
-          {/* Response Actions Bar */}
-          <div className="flex items-center gap-2 pt-0.5 text-text-muted">
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="p-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text-primary transition-colors cursor-pointer"
-              title="Copy answer"
-              aria-label="Copy answer"
+          {/* Per-Message Action Bar (Stage 3 only: Table-Safe Copy, TTS Speaker, Export) */}
+          {isDone && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="flex items-center gap-1.5 pt-0.5 px-1 text-text-muted"
             >
-              {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
-            </button>
-            <span className="font-mono text-[9px] text-text-muted">
-              {msg.createdAt
-                ? new Date(msg.createdAt).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "Just now"}
-            </span>
-          </div>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="p-1 rounded hover:bg-surface-elevated text-text-muted hover:text-text-primary transition-colors cursor-pointer"
+                title="Copy answer (table-safe for Excel & Sheets)"
+                aria-label="Copy answer"
+              >
+                {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleSpeech}
+                className={`p-1 rounded transition-colors cursor-pointer ${
+                  isSpeaking
+                    ? "bg-accent-soft text-accent animate-pulse"
+                    : "hover:bg-surface-elevated text-text-muted hover:text-text-primary"
+                }`}
+                title={isSpeaking ? "Stop reading" : "Read aloud"}
+                aria-label={isSpeaking ? "Stop reading" : "Read aloud"}
+              >
+                {isSpeaking ? <Square size={12} /> : <Volume2 size={13} />}
+              </button>
+
+              <ChatExportMenu
+                documentName={documentName}
+                messages={[msg]}
+                align="left"
+                direction="up"
+              />
+
+              <span className="font-mono text-[9px] text-text-muted ml-1">
+                {msg.createdAt
+                  ? new Date(msg.createdAt).toLocaleTimeString([], {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "Just now"}
+              </span>
+            </motion.div>
+          )}
         </div>
       </motion.div>
     );
   },
   (prev, next) => {
     return (
+      prev.msg.id === next.msg.id &&
       prev.msg.content === next.msg.content &&
+      prev.msg.status === next.msg.status &&
       prev.msg.isEdited === next.msg.isEdited &&
       prev.editingMessageId === next.editingMessageId &&
       prev.isStreamingMessage === next.isStreamingMessage &&
-      (prev.msg.citations?.length || 0) === (next.msg.citations?.length || 0)
+      prev.isSpeaking === next.isSpeaking &&
+      prev.activeWordIndex === next.activeWordIndex &&
+      prev.msg.citations === next.msg.citations
     );
   }
 );
@@ -614,14 +943,30 @@ const EMPTY_ARRAY = [];
 export function ChatView() {
   const selectedDocument = useDocumentStore((state) => state.selectedDocument);
   const setSelectedDocument = useDocumentStore((state) => state.setSelectedDocument);
+  const selectedDocumentIds = useDocumentStore((state) => state.selectedDocumentIds) || EMPTY_ARRAY;
+  const documentGroups = useDocumentStore((state) => state.documentGroups) || EMPTY_ARRAY;
+  const activeGroupId = useDocumentStore((state) => state.activeGroupId);
   const handleFileUpload = useDocumentStore((state) => state.handleFileUpload);
   const rawDocuments = useDocumentStore((state) => state.documents);
   const documents = rawDocuments || EMPTY_ARRAY;
+  const readyDocuments = useMemo(
+    () => documents.filter((d) => d.status === "ready"),
+    [documents]
+  );
   const selectDocument = useDocumentStore((state) => state.selectDocument);
+  const selectMultipleDocuments = useDocumentStore((state) => state.selectMultipleDocuments);
+  const selectDocumentGroup = useDocumentStore((state) => state.selectDocumentGroup);
+  const fetchDocumentGroups = useDocumentStore((state) => state.fetchDocumentGroups);
+  const createDocumentGroup = useDocumentStore((state) => state.createDocumentGroup);
+  const deleteDocumentGroup = useDocumentStore((state) => state.deleteDocumentGroup);
+  const expandVectorTier = useDocumentStore((state) => state.expandVectorTier);
+  const fetchSuggestedQuestions = useDocumentStore((state) => state.fetchSuggestedQuestions);
+  const [isExpandingTier, setIsExpandingTier] = useState(false);
 
   const rawMessages = useChatStore((state) => state.messages);
   const messages = rawMessages || EMPTY_ARRAY;
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const markMessageDone = useChatStore((state) => state.markMessageDone);
   const isProcessing = useChatStore((state) => state.isProcessing);
   const isStreaming = useChatStore((state) => state.isStreaming);
   const streamingMessageId = useChatStore((state) => state.streamingMessageId);
@@ -636,26 +981,77 @@ export function ChatView() {
   const pendingPrompt = useChatStore((state) => state.pendingPrompt);
   const setPendingPrompt = useChatStore((state) => state.setPendingPrompt);
 
+  const user = useAuth((state) => state.user);
   const quota = useAuth((state) => state.quota);
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const pdfPreview = useUiStore((state) => state.pdfPreview);
+  const openCitationPreview = useUiStore((state) => state.openCitationPreview);
+  const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
 
   const tokensUsed = quota?.tokens?.used ?? 42500;
   const tokensLimit = quota?.tokens?.limit ?? 100000;
+  const tokensRemaining = Math.max(0, tokensLimit - tokensUsed);
   const tokenPercent =
     quota?.tokens?.percent ??
     Math.round((tokensUsed / (tokensLimit || 1)) * 100);
+  const remainingPercent =
+    tokensLimit > 0
+      ? Math.max(0, Math.min(100, Math.round((tokensRemaining / tokensLimit) * 100)))
+      : 0;
   const isLimitReached = tokenPercent >= 100;
   const isNearLimit = tokenPercent >= 80 && tokenPercent < 100;
 
-  const formatCompact = useCallback((num) => {
-    if (num === null || num === undefined) return "0";
-    return new Intl.NumberFormat("en-US", {
-      notation: "compact",
-      maximumFractionDigits: 1,
-    })
-      .format(num)
-      .toLowerCase();
-  }, []);
+  const {
+    speakingMessageId,
+    activeWordIndex,
+    speechRenderNodes,
+    toggleMessageSpeech,
+  } = useSpeechController();
+
+  const [scopePopoverSource, setScopePopoverSource] = useState(null);
+  const [quotaPopoverPinned, setQuotaPopoverPinned] = useState(false);
+  const [quotaPopoverHovered, setQuotaPopoverHovered] = useState(false);
+  const quotaPopoverRef = useRef(null);
+
+  const activeGroup = useMemo(
+    () => documentGroups.find((g) => String(g.id) === String(activeGroupId)) || null,
+    [documentGroups, activeGroupId]
+  );
+
+  const activeScopeCount =
+    selectedDocumentIds.length > 0
+      ? selectedDocumentIds.length
+      : selectedDocument
+      ? 1
+      : 0;
+
+  const activeScopeLabel = useMemo(() => {
+    if (activeGroup) {
+      const count = activeScopeCount || (activeGroup.documentIds || []).length;
+      return `${activeGroup.name} (${count} PDFs)`;
+    }
+    if (activeScopeCount > 1) {
+      return `${activeScopeCount} PDFs selected`;
+    }
+    return selectedDocument?.name || "";
+  }, [activeGroup, activeScopeCount, selectedDocument?.name]);
+
+  // Fetch saved document groups once on mount
+  useEffect(() => {
+    fetchDocumentGroups();
+  }, [fetchDocumentGroups]);
+
+  // Close quota popover on outside click
+  useEffect(() => {
+    if (!quotaPopoverPinned) return;
+    const handlePointerDown = (e) => {
+      if (quotaPopoverRef.current && !quotaPopoverRef.current.contains(e.target)) {
+        setQuotaPopoverPinned(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [quotaPopoverPinned]);
 
   const [inputValue, setInputValue] = useState("");
   const [mobileSubView, setMobileSubView] = useState("chat");
@@ -663,8 +1059,9 @@ export function ChatView() {
   const [isLoadingSessionsList, setIsLoadingSessionsList] = useState(false);
   const [showScrollBottomPill, setShowScrollBottomPill] = useState(false);
 
-  // Split-pane & Citation preview states
-  const [activeCitation, setActiveCitation] = useState(null);
+  // Split-pane & Citation preview states (backed by atomic Zustand pdfPreview state)
+  const isPreviewOpen = pdfPreview.isOpen;
+  const activeCitation = pdfPreview.activeCitation;
   const [activeCitationList, setActiveCitationList] = useState([]);
   const [splitRatio, setSplitRatio] = useState(50); // Initial 50%
   const [isLeftOverlayOpen, setIsLeftOverlayOpen] = useState(false);
@@ -677,6 +1074,8 @@ export function ChatView() {
   const isNearBottomRef = useRef(true);
   const uploadInputRef = useRef(null);
   const textareaRef = useRef(null);
+  const recognitionRef = useRef(null);
+  const [isListening, setIsListening] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState(null);
   const [editingText, setEditingText] = useState("");
   const lastLoadedDocId = useRef(null);
@@ -690,14 +1089,30 @@ export function ChatView() {
     return () => mediaQuery.removeEventListener("change", syncViewport);
   }, []);
 
-  // Citation selection handler
-  const handleSelectCitation = useCallback((citation, list = []) => {
-    if (!citation) return;
-    setActiveCitation(citation);
-    if (list && list.length > 0) {
-      setActiveCitationList(list);
-    }
-  }, []);
+  // Citation selection handler (supports cross-PDF jumping by documentId or fileName)
+  const handleSelectCitation = useCallback(
+    (citation, list = []) => {
+      if (!citation) return;
+      const citedName = (citation.documentName || citation.fileName || "").toLowerCase();
+      const matchedByName = !citation.documentId && citedName
+        ? readyDocuments.find(
+            (d) => (d.name || d.title || "").toLowerCase() === citedName
+          )
+        : null;
+      const fallbackDocId =
+        citation.documentId ||
+        matchedByName?.id ||
+        matchedByName?._id ||
+        selectedDocument?.id ||
+        selectedDocument?._id ||
+        null;
+      openCitationPreview({ ...citation, documentId: fallbackDocId });
+      if (list && list.length > 0) {
+        setActiveCitationList(list);
+      }
+    },
+    [openCitationPreview, readyDocuments, selectedDocument]
+  );
 
   // Inline citation badge [1], [2] click inside markdown message
   const handleSelectCitationBadge = useCallback(
@@ -718,9 +1133,9 @@ export function ChatView() {
   );
 
   const handleClosePreview = useCallback(() => {
-    setActiveCitation(null);
+    closeCitationPreview();
     setIsLeftOverlayOpen(false);
-  }, []);
+  }, [closeCitationPreview]);
 
   const handleToggleExpandPreview = useCallback(() => {
     setSplitRatio((prev) => (prev <= 35 ? 50 : 30));
@@ -806,6 +1221,27 @@ export function ChatView() {
     }
   }, [messages, isProcessing, isStreaming]);
 
+  // Fetch document-specific suggested questions once per documentId if missing
+  useEffect(() => {
+    const docId = selectedDocument?.id || selectedDocument?._id;
+    if (
+      docId &&
+      selectedDocument?.status === "ready" &&
+      (!selectedDocument?.suggestedQuestions ||
+        selectedDocument.suggestedQuestions.length === 0)
+    ) {
+      fetchSuggestedQuestions(docId);
+    }
+  }, [selectedDocument, fetchSuggestedQuestions]);
+
+  // Background-prefetch PDF binary as soon as a document is selected
+  useEffect(() => {
+    const docId = selectedDocument?.id || selectedDocument?._id;
+    if (docId) {
+      prefetchPdf(docId);
+    }
+  }, [selectedDocument]);
+
   // Sync threads on document change
   useEffect(() => {
     let isMounted = true;
@@ -833,6 +1269,68 @@ export function ChatView() {
     };
   }, [selectedDocument, loadUserChatThreads]);
 
+  // Stop SpeechRecognition on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
+
+  const handleToggleVoice = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const SpeechRecognition =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      toast.error("Voice-to-Text is not supported in this browser.");
+      return;
+    }
+
+    if (isListening && recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // ignore
+      }
+      setIsListening(false);
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = "en-US";
+    recognition.interimResults = false;
+    recognition.continuous = false;
+
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results || [])
+        .map((r) => r[0]?.transcript || "")
+        .join(" ")
+        .trim();
+      if (transcript) {
+        setInputValue((prev) => (prev ? `${prev} ${transcript}` : transcript));
+      }
+    };
+
+    recognition.onerror = () => {
+      setIsListening(false);
+      toast.error("Voice recognition could not capture audio.");
+    };
+
+    recognition.onend = () => {
+      setIsListening(false);
+    };
+
+    recognitionRef.current = recognition;
+    setIsListening(true);
+    recognition.start();
+  }, [isListening]);
+
   // Synchronize 1-Click Starter Prompts from Overview
   useEffect(() => {
     if (pendingPrompt) {
@@ -848,6 +1346,19 @@ export function ChatView() {
     }
   }, [pendingPrompt, setPendingPrompt]);
 
+  const handleSendPrompt = useCallback(
+    (promptText) => {
+      const text = String(promptText || "").trim();
+      if (!text || isProcessing || selectedDocument?.status !== "ready") return;
+      sendMessage(text);
+      setInputValue("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto";
+      }
+    },
+    [isProcessing, selectedDocument, sendMessage]
+  );
+
   const handleSend = useCallback(() => {
     if (
       !inputValue.trim() ||
@@ -855,12 +1366,8 @@ export function ChatView() {
       selectedDocument?.status !== "ready"
     )
       return;
-    sendMessage(inputValue.trim());
-    setInputValue("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-    }
-  }, [inputValue, isProcessing, selectedDocument, sendMessage]);
+    handleSendPrompt(inputValue.trim());
+  }, [inputValue, isProcessing, selectedDocument, handleSendPrompt]);
 
   const handleKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -877,6 +1384,235 @@ export function ChatView() {
       "Draft comprehensive exam revision summary",
     ],
     []
+  );
+
+  const questions = useMemo(() => {
+    const docQuestions = selectedDocument?.suggestedQuestions;
+    if (Array.isArray(docQuestions) && docQuestions.length > 0) {
+      return docQuestions
+        .slice(0, 4)
+        .map((q) => normalizeMathGlyphs(String(q || "")));
+    }
+    return sampleQuestions;
+  }, [selectedDocument?.suggestedQuestions, sampleQuestions]);
+
+  const renderQuotaRing = () => {
+    const isQuotaOpen = quotaPopoverPinned || quotaPopoverHovered;
+    const radius = 9;
+    const circumference = 2 * Math.PI * radius;
+    const dashOffset = circumference * (1 - remainingPercent / 100);
+
+    return (
+      <div
+        ref={quotaPopoverRef}
+        className="relative flex items-center"
+        onMouseEnter={() => setQuotaPopoverHovered(true)}
+        onMouseLeave={() => setQuotaPopoverHovered(false)}
+      >
+        <button
+          type="button"
+          onClick={() => setQuotaPopoverPinned((prev) => !prev)}
+          className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-elevated transition-colors cursor-pointer"
+          aria-label="Token quota details"
+          title={`${tokensRemaining.toLocaleString()} / ${tokensLimit.toLocaleString()} tokens left`}
+        >
+          <svg
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            className="-rotate-90"
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r={radius}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              className="text-border-subtle"
+            />
+            <circle
+              cx="12"
+              cy="12"
+              r={radius}
+              fill="none"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              className={`transition-all duration-300 ${
+                isLimitReached
+                  ? "stroke-rose-500"
+                  : isNearLimit
+                  ? "stroke-amber-500"
+                  : "stroke-accent"
+              }`}
+            />
+          </svg>
+        </button>
+
+        {isQuotaOpen && (
+          <div className="absolute bottom-full left-0 mb-2 z-50 w-60 bg-surface border border-border-subtle rounded-xl shadow-lg p-3 text-xs space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-text-primary">
+                Token Quota
+              </span>
+              <span className="font-mono text-[11px] font-bold text-accent">
+                {remainingPercent}% left
+              </span>
+            </div>
+            <p className="font-mono text-[11px] text-text-secondary tabular-nums">
+              {tokensRemaining.toLocaleString()} / {tokensLimit.toLocaleString()} tokens left
+            </p>
+            <p className="font-mono text-[10px] text-text-muted">
+              Resets: {quota?.resetDate || "Monthly"}
+            </p>
+            {isLimitReached && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuotaPopoverPinned(false);
+                  setActiveSection("settings");
+                }}
+                className="w-full mt-1 py-1 px-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-500 font-semibold text-[11px] hover:bg-rose-500/15 transition-colors cursor-pointer text-left"
+              >
+                Add custom API key in Settings →
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderGlowingComposer = (isHero = false) => (
+    <div className="p-[1.5px] rounded-[26px] ai-glow-border shadow-sm w-full">
+      <div className="rounded-[24.5px] bg-surface px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
+        <textarea
+          ref={textareaRef}
+          value={inputValue}
+          onChange={(e) => {
+            setInputValue(e.target.value);
+            e.target.style.height = "auto";
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+          }}
+          onKeyDown={handleKeyDown}
+          disabled={!selectedDocument || isProcessing}
+          placeholder={
+            activeScopeCount > 1
+              ? `Ask across ${activeScopeCount} PDFs...`
+              : selectedDocument
+              ? "Ask anything about this PDF..."
+              : "Select a document in the vault to begin..."
+          }
+          rows={isHero ? 2 : 1}
+          className="w-full bg-transparent px-1 py-1 text-sm text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-36 disabled:opacity-50 leading-relaxed font-normal"
+        />
+
+        <div className="flex items-center justify-between gap-2 pt-1">
+          {/* Left: Attach PDF, Multi-PDF/Group Scope Selector, and Circular Quota Ring */}
+          <div className="flex items-center gap-1 relative">
+            <button
+              type="button"
+              onClick={() => uploadInputRef.current?.click()}
+              className="w-8 h-8 rounded-full flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
+              title="Upload PDF"
+              aria-label="Upload PDF"
+            >
+              <Paperclip size={16} />
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() =>
+                  setScopePopoverSource((prev) =>
+                    prev === "composer" ? null : "composer"
+                  )
+                }
+                disabled={readyDocuments.length === 0}
+                className="h-8 px-2 rounded-full flex items-center gap-1.5 text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer disabled:opacity-40"
+                title="Select PDFs or Document Group"
+                aria-label="Select PDFs or Document Group"
+              >
+                {activeGroup || activeScopeCount > 1 ? (
+                  <Layers size={15} className="text-accent shrink-0" />
+                ) : (
+                  <FileText size={15} className={selectedDocument ? "text-accent shrink-0" : "shrink-0"} />
+                )}
+                {activeScopeLabel && (
+                  <span className="hidden sm:inline text-[11px] font-medium text-text-secondary truncate max-w-[160px]">
+                    {activeScopeLabel}
+                  </span>
+                )}
+              </button>
+
+              <DocumentScopePopover
+                isOpen={scopePopoverSource === "composer"}
+                onClose={() => setScopePopoverSource(null)}
+                readyDocuments={readyDocuments}
+                selectedDocumentIds={selectedDocumentIds}
+                documentGroups={documentGroups}
+                activeGroupId={activeGroupId}
+                onApplyMulti={(ids) => selectMultipleDocuments(ids)}
+                onSelectGroup={(group) => selectDocumentGroup(group)}
+                onCreateGroup={createDocumentGroup}
+                onDeleteGroup={deleteDocumentGroup}
+                direction="up"
+                align="left"
+              />
+            </div>
+
+            {renderQuotaRing()}
+          </div>
+
+          {/* Right: Voice-to-Text Mic + Circular Send Arrow */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              disabled={!selectedDocument || isProcessing}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer disabled:opacity-35 ${
+                isListening
+                  ? "bg-accent/15 text-accent ring-2 ring-accent/40 animate-pulse"
+                  : "text-text-secondary hover:text-text-primary hover:bg-surface-elevated"
+              }`}
+              title={isListening ? "Stop voice input" : "Voice-to-Text"}
+              aria-label={isListening ? "Stop voice input" : "Voice-to-Text"}
+            >
+              {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+            </button>
+
+            {isProcessing ? (
+              <button
+                type="button"
+                onClick={cancelGeneration}
+                className="w-9 h-9 rounded-full bg-accent-soft hover:bg-accent-soft/80 text-accent flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                title="Stop generating"
+                aria-label="Stop generating response"
+              >
+                <StopCircle size={17} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={
+                  !inputValue.trim() ||
+                  !selectedDocument ||
+                  selectedDocument.status !== "ready"
+                }
+                className="w-9 h-9 rounded-full bg-accent text-accent-fg flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer active:scale-95 shadow-xs"
+                title="Send message"
+                aria-label="Send message"
+              >
+                <ArrowUp size={17} strokeWidth={2.4} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
   );
 
   // Common Sidebar Content Component (Curved Bento Style)
@@ -948,28 +1684,104 @@ export function ChatView() {
               </div>
 
               {/* Selected File Card */}
-              <div className="p-2.5 bg-surface-elevated border border-border-subtle rounded-xl flex items-center justify-between gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-citation-bg border border-citation-border flex items-center justify-center text-citation-accent shrink-0">
-                    <FileText size={15} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p
-                      className="text-xs font-bold text-text-primary truncate"
-                      title={selectedDocument.name}
-                    >
-                      {selectedDocument.name}
-                    </p>
-                    <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className="font-mono text-[9px] font-semibold text-text-muted">
-                        {selectedDocument.pages || 1} pgs
-                      </span>
-                      <span className="text-border-subtle">•</span>
-                      <span className="font-mono text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
-                        Ready
-                      </span>
+              <div className="p-2.5 bg-surface-elevated border border-border-subtle rounded-xl space-y-2">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-citation-bg border border-citation-border flex items-center justify-center text-citation-accent shrink-0">
+                      <FileText size={15} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="text-xs font-bold text-text-primary truncate"
+                        title={selectedDocument.name}
+                      >
+                        {selectedDocument.name}
+                      </p>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="font-mono text-[9px] font-semibold text-text-muted">
+                          {selectedDocument.pages || 1} pgs
+                        </span>
+                        <span className="text-border-subtle">•</span>
+                        <span className="font-mono text-[9px] font-bold text-emerald-600 dark:text-emerald-400">
+                          {selectedDocument.vectorTier &&
+                          selectedDocument.vectorTier !== "100%" &&
+                          selectedDocument.vectorTier !== "complete"
+                            ? `Indexed ${selectedDocument.vectorTier} • p.1–${
+                                selectedDocument.indexedPageCount || 0
+                              } of ${
+                                selectedDocument.totalPageCount ||
+                                selectedDocument.pages ||
+                                1
+                              }`
+                            : "Ready"}
+                        </span>
+                      </div>
                     </div>
                   </div>
+                </div>
+                {selectedDocument.status === "ready" &&
+                  selectedDocument.vectorTier &&
+                  selectedDocument.vectorTier !== "100%" &&
+                  selectedDocument.vectorTier !== "complete" && (
+                    <button
+                      type="button"
+                      disabled={isExpandingTier}
+                      onClick={async () => {
+                        const docId = selectedDocument.id || selectedDocument._id;
+                        if (!docId || isExpandingTier) return;
+                        setIsExpandingTier(true);
+                        try {
+                          await expandVectorTier(docId);
+                        } finally {
+                          setIsExpandingTier(false);
+                        }
+                      }}
+                      className="w-full py-1 px-2.5 rounded-lg border border-accent/50 text-accent hover:bg-accent hover:text-accent-fg text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    >
+                      {isExpandingTier ? (
+                        <>
+                          <Loader2 size={11} className="animate-spin" />
+                          <span>Indexing next 25%...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={11} />
+                          <span>Index +25%</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                <div className="flex items-center gap-1.5 pt-1 border-t border-border-subtle/60">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectCitation({
+                        documentId: selectedDocument.id || selectedDocument._id,
+                        fileName: selectedDocument.name,
+                        pageNumber: 1,
+                        pageCount: selectedDocument.pages || selectedDocument.totalPageCount,
+                        initialViewMode: "preview",
+                      })
+                    }
+                    className="flex-1 py-1 px-2 rounded-lg bg-surface hover:bg-surface-elevated border border-border-subtle text-[10px] font-semibold text-text-primary transition-colors cursor-pointer text-center"
+                  >
+                    Preview PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectCitation({
+                        documentId: selectedDocument.id || selectedDocument._id,
+                        fileName: selectedDocument.name,
+                        pageNumber: 1,
+                        pageCount: selectedDocument.pages || selectedDocument.totalPageCount,
+                        initialViewMode: "tree",
+                      })
+                    }
+                    className="flex-1 py-1 px-2 rounded-lg bg-accent-soft hover:bg-accent/20 border border-accent/25 text-[10px] font-semibold text-accent transition-colors cursor-pointer text-center"
+                  >
+                    Key Points Tree
+                  </button>
                 </div>
               </div>
             </motion.div>
@@ -983,18 +1795,18 @@ export function ChatView() {
         data-lenis-prevent
       >
         {!selectedDocument ? (
-          documents.length === 0 ? (
+          readyDocuments.length === 0 ? (
             <div className="p-6 text-center space-y-2">
               <Folder size={22} className="mx-auto text-text-muted" />
               <p className="text-xs font-bold text-text-primary">
-                No Documents Found
+                No Ready Documents
               </p>
               <p className="font-mono text-[9px] text-text-muted">
-                Upload a PDF in Documents view to initialize chat.
+                Upload a PDF in Documents view and wait for indexing to finish.
               </p>
             </div>
           ) : (
-            documents.map((doc) => (
+            readyDocuments.map((doc) => (
               <button
                 type="button"
                 key={doc.id || doc._id}
@@ -1076,8 +1888,9 @@ export function ChatView() {
                     e.stopPropagation();
                     deleteChatSession(threadId);
                   }}
-                  className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-2 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft cursor-pointer active:scale-[0.98]"
+                  className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 absolute right-2 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft cursor-pointer active:scale-[0.98]"
                   title="Delete Thread"
+                  aria-label="Delete Thread"
                 >
                   <Trash2 size={12} />
                 </button>
@@ -1089,7 +1902,25 @@ export function ChatView() {
     </div>
   );
 
-  const isSplitPreviewActive = Boolean(activeCitation && isDesktop);
+  const fallbackCitation = useMemo(() => {
+    const docId = selectedDocument?.id || selectedDocument?._id;
+    if (!docId) return null;
+    return {
+      documentId: docId,
+      fileName: selectedDocument?.name || "Document.pdf",
+      pageNumber: 1,
+      pageCount:
+        selectedDocument?.pages || selectedDocument?.totalPageCount || 1,
+    };
+  }, [
+    selectedDocument?.id,
+    selectedDocument?._id,
+    selectedDocument?.name,
+    selectedDocument?.pages,
+    selectedDocument?.totalPageCount,
+  ]);
+
+  const isSplitPreviewActive = Boolean(isPreviewOpen && activeCitation && isDesktop);
 
   return (
     <motion.div
@@ -1097,7 +1928,7 @@ export function ChatView() {
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.15 }}
-      className="flex h-full min-h-0 w-full overflow-hidden select-none relative gap-2.5"
+      className="flex h-full min-h-0 w-full overflow-hidden select-none relative gap-3"
     >
       {/* ========================================================= */}
       {/* ZONE A: LEFT PDFS & CONVERSATIONS PANEL (BENTO CARD)      */}
@@ -1105,7 +1936,7 @@ export function ChatView() {
       {/* 1. Normal Docked Mode (when preview is closed) */}
       {!isSplitPreviewActive && (
         <aside
-          className={`w-full lg:w-72 xl:w-80 h-full rounded-xl border border-border-subtle bg-surface shadow-sm overflow-hidden flex flex-col shrink-0 transition-[transform,opacity,colors] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`w-full lg:w-72 xl:w-80 h-full rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden flex flex-col shrink-0 transition-[transform,opacity,colors] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             selectedDocument
               ? mobileSubView === "chat"
                 ? "hidden lg:flex"
@@ -1119,7 +1950,7 @@ export function ChatView() {
 
       {/* 2. Split-Preview Mode: Slim Vertical Rail (Desktop w-12 / 48px Bento Card) */}
       {isSplitPreviewActive && (
-        <aside className="w-12 h-full rounded-xl border border-border-subtle bg-surface shadow-sm overflow-hidden flex flex-col items-center py-3 shrink-0 z-20 justify-between transition-[transform,opacity,colors] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
+        <aside className="w-12 h-full rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden flex flex-col items-center py-3 shrink-0 z-20 justify-between transition-[transform,opacity,colors] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]">
           <div className="flex flex-col items-center gap-3">
             {/* Expand Sidebar Button */}
             <button
@@ -1240,7 +2071,7 @@ export function ChatView() {
           style={{
             width: isSplitPreviewActive ? `calc(${splitRatio}% - 5px)` : "100%",
           }}
-          className={`rounded-xl border border-border-subtle bg-surface shadow-sm overflow-hidden flex flex-col h-full min-h-0 relative ${
+          className={`rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden flex flex-col h-full min-h-0 min-w-0 relative ${
             isDragging
               ? "transition-none"
               : "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -1249,12 +2080,12 @@ export function ChatView() {
               ? "hidden lg:flex"
               : "flex"
           } ${
-            !isDesktop && activeCitation ? "hidden" : "flex"
+            !isDesktop && isPreviewOpen && activeCitation ? "hidden" : "flex"
           }`}
         >
           {/* Mobile Viewport Header */}
           {selectedDocument && (
-            <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-border-subtle bg-surface/95 shrink-0">
+            <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-border-subtle bg-surface/95 shrink-0 relative">
               <button
                 type="button"
                 onClick={() => setMobileSubView("files")}
@@ -1263,9 +2094,100 @@ export function ChatView() {
                 <ChevronLeft size={14} />
                 <span>VAULT_INDEX</span>
               </button>
-              <span className="text-xs font-bold text-text-primary truncate max-w-[180px]">
-                {selectedDocument.name}
-              </span>
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setScopePopoverSource((prev) =>
+                      prev === "mobile-header" ? null : "mobile-header"
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary truncate max-w-[170px] cursor-pointer"
+                >
+                  {activeGroup || activeScopeCount > 1 ? (
+                    <Folder size={12} className="text-accent shrink-0" />
+                  ) : (
+                    <FileText size={12} className="text-accent shrink-0" />
+                  )}
+                  <span className="truncate">{activeScopeLabel}</span>
+                  <ChevronDown size={11} className="text-text-muted shrink-0" />
+                </button>
+                {messages.length > 0 && (
+                  <ChatExportMenu
+                    documentName={activeScopeLabel || selectedDocument.name}
+                    messages={messages}
+                    align="right"
+                    direction="down"
+                  />
+                )}
+              </div>
+              <DocumentScopePopover
+                isOpen={scopePopoverSource === "mobile-header"}
+                onClose={() => setScopePopoverSource(null)}
+                readyDocuments={readyDocuments}
+                selectedDocumentIds={selectedDocumentIds}
+                documentGroups={documentGroups}
+                activeGroupId={activeGroupId}
+                onApplyMulti={(ids) => selectMultipleDocuments(ids)}
+                onSelectGroup={(group) => selectDocumentGroup(group)}
+                onCreateGroup={createDocumentGroup}
+                onDeleteGroup={deleteDocumentGroup}
+                direction="down"
+                align="right"
+              />
+            </div>
+          )}
+
+          {/* Desktop Chat Top Bar with Multi-PDF/Group Scope Pill & Export */}
+          {selectedDocument && (
+            <div className="hidden lg:flex items-center justify-between px-4 py-2 border-b border-border-subtle bg-surface shrink-0">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setScopePopoverSource((prev) =>
+                      prev === "header" ? null : "header"
+                    )
+                  }
+                  className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-elevated hover:bg-surface border border-border-subtle hover:border-accent/40 text-xs font-semibold text-text-primary transition-colors cursor-pointer"
+                  title="Switch PDFs or Document Group"
+                >
+                  {activeGroup || activeScopeCount > 1 ? (
+                    <Folder size={13} className="text-accent shrink-0" />
+                  ) : (
+                    <FileText size={13} className="text-accent shrink-0" />
+                  )}
+                  <span className="truncate max-w-[300px]">
+                    {activeScopeLabel}
+                  </span>
+                  <ChevronDown size={12} className="text-text-muted shrink-0" />
+                </button>
+
+                <DocumentScopePopover
+                  isOpen={scopePopoverSource === "header"}
+                  onClose={() => setScopePopoverSource(null)}
+                  readyDocuments={readyDocuments}
+                  selectedDocumentIds={selectedDocumentIds}
+                  documentGroups={documentGroups}
+                  activeGroupId={activeGroupId}
+                  onApplyMulti={(ids) => selectMultipleDocuments(ids)}
+                  onSelectGroup={(group) => selectDocumentGroup(group)}
+                  onCreateGroup={createDocumentGroup}
+                  onDeleteGroup={deleteDocumentGroup}
+                  direction="down"
+                  align="left"
+                />
+              </div>
+
+              {messages.length > 0 && (
+                <ChatExportMenu
+                  documentName={activeScopeLabel || selectedDocument.name}
+                  messages={messages}
+                  label="Export Full Chat"
+                  align="right"
+                  direction="down"
+                />
+              )}
             </div>
           )}
 
@@ -1274,12 +2196,12 @@ export function ChatView() {
             ref={scrollRef}
             onScroll={handleFeedScroll}
             style={{ willChange: "scroll-position", contain: "layout paint" }}
-            className="flex-1 overflow-y-auto overscroll-contain no-scrollbar p-3 sm:p-4 md:p-5"
+            className="flex-1 overflow-y-auto overscroll-contain no-scrollbar p-3 sm:p-4 md:p-5 flex flex-col"
             data-lenis-prevent
           >
-            <div className="max-w-3xl mx-auto w-full px-1 sm:px-3 space-y-4 md:space-y-5">
+            <div className="max-w-3xl mx-auto w-full px-1 sm:px-3 space-y-4 md:space-y-5 flex-1 flex flex-col">
               {!selectedDocument ? (
-                <div className="h-full flex flex-col items-center justify-center p-6 text-center max-w-sm mx-auto space-y-3">
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center max-w-sm mx-auto space-y-3 my-auto">
                   <div className="w-11 h-11 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
                     <Compass size={20} />
                   </div>
@@ -1293,28 +2215,43 @@ export function ChatView() {
               ) : isLoadingSession ? (
                 <ChatSessionSkeleton />
               ) : messages.length === 0 ? (
-                <div className="h-full flex flex-col justify-center max-w-lg mx-auto py-8 space-y-4">
-                  <div className="space-y-1 text-center">
-                    <h3 className="text-base font-extrabold tracking-tight text-text-primary">
-                      Ready to synthesize{" "}
-                      <span className="text-accent">{selectedDocument.name}</span>
-                    </h3>
-                    <p className="font-mono text-[10px] text-text-muted">
-                      Document passages indexed. Select a prompt starter below.
+                <div className="max-w-2xl w-full mx-auto px-2 sm:px-4 flex flex-col items-center justify-center my-auto py-8">
+                  {/* Centered AI Mode Heading & Subtitle */}
+                  <div className="text-center space-y-1.5 mb-6">
+                    <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-text-primary">
+                      Ask Your Document
+                    </h2>
+                    <p className="text-xs sm:text-sm text-text-muted">
+                      Ask detailed questions for grounded, page-verified responses
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
-                    {sampleQuestions.map((q, i) => (
-                      <button
-                        type="button"
-                        key={i}
-                        onClick={() => sendMessage(q)}
-                        className="p-3 bg-surface hover:bg-surface-elevated border border-border-subtle hover:border-accent/40 rounded-xl text-left text-xs font-semibold text-text-secondary hover:text-text-primary transition-all duration-150 cursor-pointer active:scale-[0.98]"
-                      >
-                        &ldquo;{q}&rdquo;
-                      </button>
-                    ))}
+                  {/* Floating Glowing Input Card */}
+                  {renderGlowingComposer(true)}
+
+                  {/* Vertical Suggested Questions Directly Below Input */}
+                  <div className="w-full max-w-xl mt-5 space-y-2.5">
+                    {questions.slice(0, 4).map((q, idx) => {
+                      const opacitySteps = [
+                        "opacity-95",
+                        "opacity-80",
+                        "opacity-65",
+                        "opacity-50",
+                      ];
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleSendPrompt(q)}
+                          className={`w-full ${
+                            opacitySteps[idx] || "opacity-65"
+                          } hover:opacity-100 hover:text-accent transition-all text-left flex items-center gap-3 py-1.5 text-sm text-text-secondary cursor-pointer`}
+                        >
+                          <ArrowUpRight size={14} className="text-accent shrink-0" />
+                          <span className="truncate">{q}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : (
@@ -1322,6 +2259,8 @@ export function ChatView() {
                   <MessageBubble
                     key={msg.id}
                     msg={msg}
+                    user={user}
+                    documentName={activeScopeLabel || selectedDocument?.name}
                     editingMessageId={editingMessageId}
                     editingText={editingText}
                     setEditingMessageId={setEditingMessageId}
@@ -1329,36 +2268,22 @@ export function ChatView() {
                     editMessagePrompt={editMessagePrompt}
                     onSelectCitation={handleSelectCitation}
                     onSelectCitationBadge={handleSelectCitationBadge}
+                    onTypingComplete={markMessageDone}
                     isStreamingMessage={Boolean(
                       msg.isStreaming || streamingMessageId === msg.id
                     )}
+                    isSpeaking={speakingMessageId === msg.id}
+                    activeWordIndex={
+                      speakingMessageId === msg.id ? activeWordIndex : -1
+                    }
+                    speechRenderNodes={
+                      speakingMessageId === msg.id
+                        ? speechRenderNodes
+                        : EMPTY_ARRAY
+                    }
+                    onToggleSpeech={toggleMessageSpeech}
                   />
                 ))
-              )}
-
-              {/* Inference Processing Indicator */}
-              {isProcessing && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="flex gap-2.5 items-center text-text-muted text-xs font-medium pl-1"
-                >
-                  <div className="w-6 h-6 rounded-lg bg-citation-bg border border-citation-border text-citation-accent flex items-center justify-center shrink-0">
-                    <Sparkles size={12} className="animate-pulse" />
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] text-text-muted">
-                    <span>
-                      {isStreaming
-                        ? "Writing answer..."
-                        : "Finding relevant passages in your document..."}
-                    </span>
-                    <span className="flex gap-1 ml-1">
-                      <span className="w-1 h-1 bg-accent rounded-full animate-bounce [animation-delay:-0.3s]" />
-                      <span className="w-1 h-1 bg-accent rounded-full animate-bounce [animation-delay:-0.15s]" />
-                      <span className="w-1 h-1 bg-accent rounded-full animate-bounce" />
-                    </span>
-                  </div>
-                </motion.div>
               )}
             </div>
           </div>
@@ -1385,114 +2310,18 @@ export function ChatView() {
             )}
           </AnimatePresence>
 
-          {/* Prompt Command Composer (Floating Flat Surface) */}
-          <div className="p-3 sm:p-4 border-t border-border-subtle bg-canvas shrink-0">
-            <div
-              className={`${
-                isSplitPreviewActive ? "w-full" : "max-w-3xl mx-auto"
-              } w-full flex flex-col gap-2`}
-            >
-              <div className="relative flex items-end bg-surface border border-border-subtle rounded-2xl shadow-xs focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/10 transition-all p-2 gap-2">
-                <textarea
-                  ref={textareaRef}
-                  value={inputValue}
-                  onChange={(e) => {
-                    setInputValue(e.target.value);
-                    e.target.style.height = "auto";
-                    e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
-                  }}
-                  onKeyDown={handleKeyDown}
-                  disabled={!selectedDocument || isProcessing}
-                  placeholder={
-                    selectedDocument
-                      ? "Ask questions, verify formulas, or synthesize chapters..."
-                      : "Select a document in the vault to begin..."
-                  }
-                  rows={1}
-                  className="w-full bg-transparent px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-36 disabled:opacity-50 leading-relaxed font-normal"
-                />
-
-                <div className="flex items-center gap-1.5 shrink-0 pb-1 pr-1">
-                  {isProcessing ? (
-                    <button
-                      type="button"
-                      onClick={cancelGeneration}
-                      className="w-8 h-8 rounded-full bg-accent-soft hover:bg-accent-soft/80 text-accent flex items-center justify-center transition-colors cursor-pointer active:scale-95"
-                      title="Stop generating"
-                      aria-label="Stop generating response"
-                    >
-                      <StopCircle size={16} />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleSend}
-                      disabled={
-                        !inputValue.trim() ||
-                        !selectedDocument ||
-                        selectedDocument.status !== "ready"
-                      }
-                      className="w-8 h-8 rounded-full bg-accent text-accent-fg flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer active:scale-95 shadow-xs"
-                      title="Send message"
-                      aria-label="Send message"
-                    >
-                      <ArrowUp size={16} strokeWidth={2.4} />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Composer Footer */}
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-text-muted px-2">
-                <div className="flex items-center gap-1">
-                  <span>Press</span>
-                  <kbd className="px-1.5 py-0.2 bg-surface border border-border-subtle rounded text-text-secondary text-[9px]">
-                    ↵ Enter
-                  </kbd>
-                  <span>to send</span>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  {/* Real-time Token Meter Pill */}
-                  {isLimitReached ? (
-                    <button
-                      type="button"
-                      onClick={() => setActiveSection("settings")}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/25 text-rose-500 font-mono text-[11px] font-semibold hover:bg-rose-500/15 active:scale-[0.98] transition-all cursor-pointer"
-                    >
-                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
-                      <span>Limit reached — add a custom API key in Settings →</span>
-                    </button>
-                  ) : (
-                    <div
-                      className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full border font-mono text-[11px] tabular-nums transition-colors ${
-                        isNearLimit
-                          ? "text-amber-500 bg-amber-500/10 border-amber-500/20"
-                          : "text-text-muted bg-surface border-border-subtle"
-                      }`}
-                      title={`${tokensUsed.toLocaleString()} / ${tokensLimit.toLocaleString()} monthly AI tokens used (${tokenPercent}%)`}
-                    >
-                      <div className="w-8 h-1.5 rounded-full bg-border-subtle overflow-hidden shrink-0">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            isNearLimit ? "bg-amber-500" : "bg-accent"
-                          }`}
-                          style={{
-                            width: `${Math.min(100, Math.max(0, tokenPercent))}%`,
-                          }}
-                        />
-                      </div>
-                      <span>
-                        {formatCompact(tokensUsed)} / {formatCompact(tokensLimit)} tokens
-                      </span>
-                    </div>
-                  )}
-
-                  <span className="hidden sm:inline">RAG: 512-dim Grounded</span>
-                </div>
+          {/* Bottom Pinned Glowing Composer (Shown only when messages exist) */}
+          {messages.length > 0 && (
+            <div className="px-3 sm:px-4 pb-3 pt-2 border-t border-border-subtle bg-canvas shrink-0">
+              <div
+                className={`${
+                  isSplitPreviewActive ? "w-full" : "max-w-3xl mx-auto"
+                } w-full min-w-0`}
+              >
+                {renderGlowingComposer(false)}
               </div>
             </div>
-          </div>
+          )}
         </section>
 
         {/* ========================================================= */}
@@ -1515,37 +2344,18 @@ export function ChatView() {
         )}
 
         {/* ========================================================= */}
-        {/* ZONE D: INLINE CITATION PDF PREVIEW PANE (BENTO CARD)     */}
+        {/* ZONE D: CLEAN INLINE PDF PREVIEW SPLIT PANE               */}
         {/* ========================================================= */}
-        <AnimatePresence>
-          {activeCitation && (
-            <motion.aside
-              initial={{ x: 28, opacity: 0 }}
-              animate={{ x: 0, opacity: 1 }}
-              exit={{ x: 28, opacity: 0 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                width: isDesktop ? `calc(${100 - splitRatio}% - 5px)` : "100%",
-              }}
-              className={`h-full min-h-0 flex flex-col shrink-0 overflow-hidden ${
-                isDragging
-                  ? "transition-none"
-                  : "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              } ${!isDesktop ? "w-full" : ""}`}
-            >
-              <InlinePdfPreviewPane
-                citation={activeCitation}
-                allCitations={activeCitationList}
-                onSelectCitation={(cit) => setActiveCitation(cit)}
-                onClose={handleClosePreview}
-                isExpanded={splitRatio <= 35}
-                onToggleExpand={handleToggleExpandPreview}
-                isMobile={!isDesktop}
-                isDragging={isDragging}
-              />
-            </motion.aside>
-          )}
-        </AnimatePresence>
+        {isPreviewOpen && (
+          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden">
+            <InlinePdfPreviewPane
+              citation={activeCitation || fallbackCitation}
+              allCitations={activeCitationList}
+              onSelectCitation={handleSelectCitation}
+              onClose={handleClosePreview}
+            />
+          </aside>
+        )}
       </div>
 
       {/* Hidden File Ingest Input */}

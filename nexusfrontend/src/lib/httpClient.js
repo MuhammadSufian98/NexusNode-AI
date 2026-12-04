@@ -1,11 +1,44 @@
 import axios from "axios";
 
-// 1. Base URL configuration with fallback
-const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
-  "http://localhost:5000"
-).replace(/\/$/, "");
+// 1. Base URL configuration (require env var in production, localhost fallback only in dev)
+const isProduction = process.env.NODE_ENV === "production";
+const rawApiUrl =
+  process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
+const API_URL = (rawApiUrl || (isProduction ? "" : "http://localhost:5000")).replace(
+  /\/$/,
+  ""
+);
+
+/**
+ * Clears local auth credentials, resets Zustand auth state, and redirects to /auth/login
+ */
+export function handleUnauthorizedSession() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("token");
+    localStorage.removeItem("jwt");
+    localStorage.removeItem("authToken");
+    document.cookie = "nn_session=; Path=/; Max-Age=0; SameSite=Lax";
+  } catch {
+    // ignore localStorage access issues in private modes
+  }
+
+  // Lazily reset Zustand auth store to avoid circular module imports
+  import("@/store/authStore")
+    .then(({ useAuth }) => {
+      useAuth.setState({
+        user: null,
+        isAuthenticated: false,
+        authChecked: true,
+        loading: false,
+      });
+    })
+    .catch(() => {});
+
+  if (!window.location.pathname.startsWith("/auth")) {
+    window.location.replace("/auth/login");
+  }
+}
 
 // 2. Base Axios instance with 60-second timeout for cold-start RAG endpoints
 const httpClient = axios.create({
@@ -46,17 +79,9 @@ httpClient.interceptors.response.use(
       if (
         !reqUrl.includes("/api/auth/login") &&
         !reqUrl.includes("/api/auth/logout") &&
-        !reqUrl.includes("/api/auth/me")
+        !reqUrl.includes("/api/profile/me")
       ) {
-        try {
-          // Clear session markers and trigger clean state logout
-          localStorage.removeItem("token");
-          localStorage.removeItem("jwt");
-          localStorage.removeItem("authToken");
-          document.cookie = "nn_session=; Path=/; Max-Age=0; SameSite=Lax";
-        } catch {
-          // ignore localStorage access issues in private modes
-        }
+        handleUnauthorizedSession();
       }
     }
 

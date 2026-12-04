@@ -1,4 +1,6 @@
 import { createRequire } from "module";
+import fs from "fs/promises";
+import path from "path";
 import { Readable } from "stream";
 import mongoose from "mongoose";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
@@ -13,6 +15,8 @@ import { logger } from "../utils/logger.js";
 import { getLocalEmbedding, getLocalEmbeddingsBatch } from "../utils/localEmbedding.js";
 import { renderPdfPageToJpeg } from "../utils/pdfPageRenderer.js";
 import { cleanExtractedText } from "../utils/textCleaner.js";
+import groq from "../utils/groq.js";
+import { createResilientGroqCompletion } from "../utils/resilientGroq.js";
 
 const require = createRequire(import.meta.url);
 const pdfBase = require("pdf-parse");
@@ -20,22 +24,306 @@ const pdf = typeof pdfBase === "function" ? pdfBase : pdfBase.default || pdfBase
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
-const uploadPDFToCloudinary = (fileBuffer, originalName) => {
-  return new Promise((resolve, reject) => {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const SUGGESTIONS_TIMEOUT_MS = 15000;
+const SUGGESTIONS_EXCERPT_CHAR_LIMIT = 2500;
+
+const withTimeout = (promise, ms) => {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Operation timed out after ${ms}ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+};
+
+const GENERIC_QUESTION_PATTERNS = [
+  /^what is this (document|pdf|paper|file) about\??$/i,
+  /^can you summarize (this|the) (document|pdf|paper|file)\??$/i,
+  /^what are the main (points|topics|takeaways)\??$/i,
+  /^summarize (this|the) (document|pdf)\.?$/i,
+];
+
+const normalizeQuestion = (raw) => {
+  if (typeof raw !== "string") return "";
+  let q = cleanExtractedText(raw.normalize("NFKC"))
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
+    .replace(/^["'`]+|["'`]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!q || q.length < 12) return "";
+  if (!q.endsWith("?")) q += "?";
+  if (GENERIC_QUESTION_PATTERNS.some((re) => re.test(q))) return "";
+  return q;
+};
+
+/**
+ * Deterministic fallback that extracts section headings or key phrases from chunks
+ * to build 4 clean, document-grounded questions when LLM generation fails or times out.
+ */
+const deriveFallbackQuestions = (chunks = [], docTitle = "this document") => {
+  const cleanTitle = String(docTitle || "this document")
+    .replace(/\.pdf$/i, "")
+    .replace(/[_-]+/g, " ")
+    .trim() || "this document";
+
+  const candidateTopics = [];
+  const seen = new Set();
+
+  const addTopic = (raw) => {
+    const cleaned = String(raw || "")
+      .replace(/^\s*(?:\d+(?:\.\d+)*[.)]?\s+|[-*•]\s+)/, "")
+      .replace(/[:;.,!?]+$/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length < 4 || cleaned.length > 75) return;
+    if (/^(page \d+|table of contents|references|bibliography|appendix|copyright|abstract)$/i.test(cleaned)) {
+      return;
+    }
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      candidateTopics.push(cleaned);
+    }
+  };
+
+  for (const chunk of chunks) {
+    const text = typeof chunk === "string" ? chunk : chunk?.text || "";
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+    for (const line of lines) {
+      // Heading-like lines: 2-9 words, no terminal period, starts with capital or number
+      const words = line.split(/\s+/);
+      if (
+        words.length >= 2 &&
+        words.length <= 9 &&
+        !/[.!?]$/.test(line) &&
+        /^(\d+[\d.]*\s+)?[A-Z]/.test(line)
+      ) {
+        addTopic(line);
+      }
+      if (candidateTopics.length >= 6) break;
+    }
+
+    // Also mine capitalized multi-word key phrases if headings are sparse
+    if (candidateTopics.length < 4) {
+      const phraseMatches = text.match(/\b[A-Z][a-zA-Z0-9-]+(?:\s+[A-Z][a-zA-Z0-9-]+){1,4}\b/g) || [];
+      for (const phrase of phraseMatches) {
+        addTopic(phrase);
+        if (candidateTopics.length >= 6) break;
+      }
+    }
+    if (candidateTopics.length >= 6) break;
+  }
+
+  const templates = [
+    (t) => `How does the document define or explain ${t}?`,
+    (t) => `What key findings, methods, or criteria are presented for ${t}?`,
+    (t) => `What specific details or evidence support the discussion of ${t}?`,
+    (t) => `How does ${t} relate to the core conclusions in ${cleanTitle}?`,
+  ];
+
+  const questions = [];
+  for (let i = 0; i < 4; i++) {
+    const topic = candidateTopics[i];
+    if (topic) {
+      questions.push(templates[i](topic));
+    }
+  }
+
+  const genericFallbacks = [
+    `What specific methodology, framework, or approach is detailed in ${cleanTitle}?`,
+    `What key metrics, constraints, or requirements are highlighted in ${cleanTitle}?`,
+    `What primary arguments or technical mechanisms are established in ${cleanTitle}?`,
+    `What conclusions or practical implications can be drawn from ${cleanTitle}?`,
+  ];
+
+  for (const fb of genericFallbacks) {
+    if (questions.length >= 4) break;
+    if (!questions.includes(fb)) {
+      questions.push(fb);
+    }
+  }
+
+  return questions
+    .slice(0, 4)
+    .map((q) => cleanExtractedText(String(q).normalize("NFKC")));
+};
+
+/**
+ * Generates 4-5 concise, study/research-focused questions strictly answerable from
+ * the provided representative document chunks, with a 15s timeout and safe fallback.
+ */
+const generateSuggestedQuestionsForChunks = async (chunks = [], docTitle = "document.pdf") => {
+  const representativeChunks = chunks.slice(0, 6);
+  if (representativeChunks.length === 0) {
+    return deriveFallbackQuestions([], docTitle);
+  }
+
+  const combinedExcerpt = representativeChunks
+    .map((c, idx) => {
+      const text = cleanExtractedText(typeof c === "string" ? c : c?.text || "");
+      const page = c?.metadata?.pageNumber || c?.pageNumber;
+      const prefix = page ? `[Excerpt ${idx + 1}, p.${page}]` : `[Excerpt ${idx + 1}]`;
+      return `${prefix}\n${text.trim()}`;
+    })
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, SUGGESTIONS_EXCERPT_CHAR_LIMIT);
+
+  if (!combinedExcerpt.trim()) {
+    return deriveFallbackQuestions(representativeChunks, docTitle);
+  }
+
+  const prompt = `You are a research and study assistant. Based ONLY on the document excerpts below from "${String(docTitle || "document").replace(/"/g, "'")}", generate 4 to 5 concise, specific, high-value study or research questions that are strictly answerable from these excerpts.
+
+Rules:
+- Every question MUST reference concrete concepts, terms, methods, findings, or claims present in the excerpts.
+- Do NOT include generic filler questions like "What is this document about?" or "Can you summarize this?".
+- Keep each question concise (under 140 characters) and end with a question mark.
+- Return ONLY valid JSON in this exact shape: {"questions": ["Question 1?", "Question 2?", "Question 3?", "Question 4?"]}
+
+Document Excerpts:
+${combinedExcerpt}`;
+
+  try {
+    const completion = await withTimeout(
+      createResilientGroqCompletion(groq, {
+        messages: [{ role: "user", content: prompt }],
+        model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+        response_format: { type: "json_object" },
+        temperature: 0.3,
+        max_tokens: 450,
+      }),
+      SUGGESTIONS_TIMEOUT_MS,
+    );
+
+    const rawContent = completion?.choices?.[0]?.message?.content;
+    if (!rawContent) {
+      throw new Error("Empty response from Groq suggestion generator.");
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(rawContent);
+    } catch {
+      // Fallback: parse line-separated output if JSON mode returned plain lines
+      parsed = { questions: rawContent.split(/\r?\n/) };
+    }
+
+    const rawList = Array.isArray(parsed?.questions)
+      ? parsed.questions
+      : Array.isArray(parsed)
+        ? parsed
+        : Object.values(parsed || {}).find((v) => Array.isArray(v)) || [];
+
+    const deduped = [];
+    const seen = new Set();
+    for (const item of rawList) {
+      const q = normalizeQuestion(item);
+      if (!q) continue;
+      const key = q.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(q);
+      }
+      if (deduped.length >= 5) break;
+    }
+
+    if (deduped.length >= 4) {
+      return deduped;
+    }
+
+    // Top up with deterministic fallback questions if LLM returned fewer than 4
+    const fallbacks = deriveFallbackQuestions(representativeChunks, docTitle);
+    for (const fb of fallbacks) {
+      if (deduped.length >= 4) break;
+      const key = fb.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        deduped.push(fb);
+      }
+    }
+    return deduped.slice(0, 5);
+  } catch (err) {
+    logger.warn("suggested_questions_llm_fallback", {
+      docTitle,
+      error: err?.message || "Unknown error",
+    });
+    return deriveFallbackQuestions(representativeChunks, docTitle);
+  }
+};
+
+const isRetryableCloudinaryError = (error) => {
+  const status = Number(error?.http_code || error?.status || error?.statusCode || 0);
+  const code = String(error?.code || "").toUpperCase();
+  const msg = String(error?.message || "").toLowerCase();
+
+  return (
+    status === 499 ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    code === "ETIMEDOUT" ||
+    code === "ECONNRESET" ||
+    code === "ECONNREFUSED" ||
+    code === "EAI_AGAIN" ||
+    msg.includes("request timeout") ||
+    msg.includes("timeout")
+  );
+};
+
+const uploadStreamOnce = (fileBuffer, options = {}) =>
+  new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
         folder: "nexusnode_documents",
         resource_type: "raw",
         use_filename: true,
         unique_filename: true,
+        timeout: 120000,
+        chunk_size: 6000000,
+        ...options,
       },
       (error, result) => {
         if (error) return reject(error);
         resolve(result);
-      }
+      },
     );
     uploadStream.end(fileBuffer);
   });
+
+export const uploadToCloudinaryWithRetry = async (
+  fileBuffer,
+  options = {},
+  maxRetries = 3,
+) => {
+  const retryDelaysMs = [1500, 3000, 6000];
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await uploadStreamOnce(fileBuffer, options);
+    } catch (error) {
+      lastError = error;
+      if (attempt < maxRetries && isRetryableCloudinaryError(error)) {
+        const delayMs = retryDelaysMs[attempt] ?? 1500 * Math.pow(2, attempt);
+        logger.warn("cloudinary_upload_retry", {
+          attempt: attempt + 1,
+          maxRetries,
+          delayMs,
+          error: error?.message || "Cloudinary upload error",
+        });
+        await sleep(delayMs);
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw lastError;
 };
 
 /**
@@ -57,14 +345,55 @@ export const extractPdfPages = async (pdfBuffer, startPage = 1, endPage = Infini
 
     if (pageNum >= startPage && pageNum <= endPage) {
       return pageData.getTextContent({ normalizeWhitespace: true }).then(function (textContent) {
-        let lastY, text = "";
+        let lastY;
+        let lastEndX = 0;
+        let text = "";
+
         for (const item of textContent.items) {
-          if (lastY === item.transform[5] || !lastY) {
-            text += item.str;
-          } else {
-            text += "\n" + item.str;
+          const str = typeof item.str === "string" ? item.str : "";
+          const x = item.transform?.[4] ?? 0;
+          const y = item.transform?.[5] ?? 0;
+          const fontSize =
+            Math.hypot(item.transform?.[0] || 0, item.transform?.[1] || 0) ||
+            Math.abs(item.transform?.[3] || 0) ||
+            item.height ||
+            10;
+          const width = typeof item.width === "number" ? item.width : 0;
+
+          if (!str && !item.hasEOL) {
+            continue;
           }
-          lastY = item.transform[5];
+
+          const isSameLine =
+            lastY !== undefined &&
+            Math.abs(y - lastY) <= Math.max(1.5, fontSize * 0.35);
+
+          if (isSameLine) {
+            const dx = x - lastEndX;
+            if (
+              dx > 0.30 * fontSize &&
+              text.length > 0 &&
+              !/\s$/.test(text) &&
+              !/^\s/.test(str)
+            ) {
+              text += " ";
+            }
+            text += str;
+          } else {
+            if (lastY !== undefined && text.length > 0 && !text.endsWith("\n")) {
+              text += "\n";
+            }
+            text += str;
+          }
+
+          if (item.hasEOL && !text.endsWith("\n")) {
+            text += "\n";
+          }
+
+          if (str.length > 0 || width > 0) {
+            lastY = y;
+            lastEndX = x + width;
+          }
         }
         const cleanedText = cleanExtractedText(text);
         pageTexts.push({ pageNumber: pageNum, text: cleanedText });
@@ -96,11 +425,322 @@ export async function getEmbedding(text) {
   }
 }
 
+const isValidPdfMagicBytes = (buf) =>
+  Buffer.isBuffer(buf) && buf.length >= 5 && buf.subarray(0, 5).toString("ascii") === "%PDF-";
+
+const sanitizeFileName = (name = "document.pdf") => {
+  const base = path.basename(String(name || "document.pdf")).replace(/[\x00-\x1f\x7f]/g, "");
+  return base.slice(0, 200) || "document.pdf";
+};
+
+const LOCAL_PDF_DIR = path.resolve(process.cwd(), "uploads", "pdfs");
+
+const getLocalPdfPath = (docId) => path.join(LOCAL_PDF_DIR, `${String(docId)}.pdf`);
+
+const saveLocalFallbackPdf = async (docId, buffer) => {
+  await fs.mkdir(LOCAL_PDF_DIR, { recursive: true });
+  const targetPath = getLocalPdfPath(docId);
+  await fs.writeFile(targetPath, buffer);
+  return `/local-pdf/${String(docId)}.pdf`;
+};
+
+const deleteLocalFallbackPdf = async (docId) => {
+  try {
+    await fs.unlink(getLocalPdfPath(docId));
+  } catch (err) {
+    if (err?.code !== "ENOENT") {
+      logger.warn("local_pdf_unlink_failed", {
+        documentId: String(docId),
+        error: err?.message,
+      });
+    }
+  }
+};
+
+const loadDocumentPdfBuffer = async (document) => {
+  const cacheKey = String(document._id);
+  const cached = getCachedPdfBuffer(cacheKey);
+  if (cached) {
+    return { pdfBuffer: cached };
+  }
+
+  // Local disk fallback path (when Cloudinary was unreachable during upload)
+  if (typeof document.pdfUrl === "string" && document.pdfUrl.startsWith("/local-pdf/")) {
+    try {
+      const diskBuffer = await fs.readFile(getLocalPdfPath(document._id));
+      if (!isValidPdfMagicBytes(diskBuffer)) {
+        return { errorStatus: 502, errorMessage: "Local PDF storage is corrupted." };
+      }
+      setCachedPdfBuffer(cacheKey, diskBuffer);
+      return { pdfBuffer: diskBuffer };
+    } catch (readErr) {
+      if (readErr?.code !== "ENOENT") {
+        logger.error("local_pdf_read_failed", {
+          documentId: cacheKey,
+          error: readErr.message,
+        });
+      }
+      return { errorStatus: 404, errorMessage: "Local PDF file not found on disk." };
+    }
+  }
+
+  let publicId = document.cloudinaryPublicId || document.publicId;
+  if (!publicId && document.pdfUrl) {
+    const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
+    if (match && match[1]) {
+      publicId = decodeURIComponent(match[1]);
+    }
+  }
+
+  let downloadUrl = null;
+  if (publicId) {
+    downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
+      resource_type: "raw",
+      type: "upload",
+      attachment: false,
+      expires_at: Math.floor(Date.now() / 1000) + 7200,
+    });
+  } else if (document.pdfUrl) {
+    downloadUrl = document.pdfUrl;
+  }
+
+  if (!downloadUrl) {
+    return { errorStatus: 400, errorMessage: "No PDF asset URL available for document." };
+  }
+
+  const upstreamResponse = await fetch(downloadUrl, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!upstreamResponse.ok) {
+    return {
+      errorStatus: upstreamResponse.status >= 400 ? upstreamResponse.status : 502,
+      errorMessage: "Failed to fetch asset from upstream storage.",
+    };
+  }
+
+  const arrayBuffer = await upstreamResponse.arrayBuffer();
+  const pdfBuffer = Buffer.from(arrayBuffer);
+
+  if (!isValidPdfMagicBytes(pdfBuffer)) {
+    return { errorStatus: 502, errorMessage: "Storage provider did not return valid PDF data." };
+  }
+
+  setCachedPdfBuffer(cacheKey, pdfBuffer);
+  return { pdfBuffer };
+};
+
+const processDocumentInBackground = async ({
+  parentDocId,
+  userId,
+  workspaceId,
+  fileBuffer,
+  safeFileName,
+}) => {
+  let uploadedPublicId = null;
+
+  try {
+    // 1. Upload to Cloudinary FIRST (before CPU-bound ONNX embeddings) with 120s timeout + 3x retry.
+    //    If all Cloudinary retries fail, fall back to local disk storage so pdfUrl is never empty.
+    let resolvedPdfUrl = "";
+    try {
+      const cloudinaryResult = await uploadToCloudinaryWithRetry(fileBuffer, {}, 3);
+      uploadedPublicId = cloudinaryResult.public_id;
+      resolvedPdfUrl = cloudinaryResult.secure_url;
+    } catch (cloudinaryErr) {
+      logger.warn("cloudinary_upload_fallback_to_local", {
+        documentId: String(parentDocId),
+        error: cloudinaryErr?.message || "Cloudinary upload failed after retries",
+      });
+      resolvedPdfUrl = await saveLocalFallbackPdf(parentDocId, fileBuffer);
+    }
+
+    await Document.findByIdAndUpdate(parentDocId, {
+      $set: {
+        pdfUrl: resolvedPdfUrl,
+        cloudinaryPublicId: uploadedPublicId,
+        publicId: uploadedPublicId,
+      },
+    });
+
+    // Seed LRU buffer cache immediately so preview/streaming is instant
+    setCachedPdfBuffer(String(parentDocId), fileBuffer);
+
+    // 2. Extract text page-by-page across the full PDF
+    let parsedData;
+    try {
+      parsedData = await extractPdfPages(fileBuffer, 1, Infinity);
+    } catch (parseError) {
+      throw new Error("Failed to parse PDF. The file may be corrupted or invalid.");
+    }
+
+    const totalPages = parsedData.totalPages || 1;
+    const isLargePdf = totalPages > 30;
+    const targetTier = isLargePdf ? "25%" : "complete";
+    const targetProgress = isLargePdf ? 25 : 100;
+    const indexedPages = isLargePdf ? Math.ceil(totalPages * 0.25) : totalPages;
+
+    const targetPages = isLargePdf
+      ? parsedData.pages.filter((p) => (p.pageNumber || 1) <= indexedPages)
+      : parsedData.pages;
+
+    const textToIndex = parsedData.fullText;
+    if (!textToIndex || textToIndex.trim().length === 0) {
+      throw new Error("Failed to extract readable text from the document pages.");
+    }
+
+    // 3. Chunking: RecursiveCharacterTextSplitter with chunkSize: 800, chunkOverlap: 120
+    const splitter = new RecursiveCharacterTextSplitter({
+      chunkSize: 800,
+      chunkOverlap: 120,
+      separators: ["\n\n", "\n", ". ", "? ", "! ", " ", ""],
+    });
+
+    const chunkDescriptors = [];
+    for (const pageItem of targetPages) {
+      const cleanedPageText = cleanExtractedText(pageItem.text);
+      if (!cleanedPageText || !cleanedPageText.trim()) continue;
+      const pageChunks = await splitter.splitText(cleanedPageText);
+      for (const chunkText of pageChunks) {
+        const cleanedChunk = cleanExtractedText(chunkText);
+        if (!cleanedChunk || !cleanedChunk.trim()) continue;
+        chunkDescriptors.push({
+          pageNumber: pageItem.pageNumber || 1,
+          text: cleanedChunk,
+        });
+      }
+    }
+
+    if (chunkDescriptors.length === 0) {
+      throw new Error("No text chunks could be generated from the PDF text.");
+    }
+
+    const totalChunks = chunkDescriptors.length;
+    await Document.findByIdAndUpdate(parentDocId, {
+      $set: {
+        totalChunks,
+        embeddedChunks: 0,
+      },
+    });
+
+    // 4. Batched ONNX vectorization yielding to event loop between mini-batches
+    const chunkTexts = chunkDescriptors.map((c) => c.text);
+    const embeddings = await getLocalEmbeddingsBatch(chunkTexts, 16, async (embeddedCount) => {
+      await Document.findByIdAndUpdate(parentDocId, {
+        $set: {
+          embeddedChunks: embeddedCount,
+          indexingProgress: Math.min(99, Math.round((embeddedCount / totalChunks) * targetProgress)),
+        },
+      });
+    });
+
+    const docsToSave = chunkDescriptors.map((desc, i) => ({
+      documentId: parentDocId,
+      userId,
+      workspace_id: workspaceId,
+      fileName: safeFileName,
+      text: desc.text,
+      embedding: embeddings[i],
+      metadata: {
+        pageNumber: desc.pageNumber,
+      },
+    }));
+
+    // 5. Bulk-insert DocumentChunk records in batches of 150 with unordered writes
+    for (let i = 0; i < docsToSave.length; i += 150) {
+      await DocumentChunk.insertMany(docsToSave.slice(i, i + 150), { ordered: false });
+    }
+
+    // 6. Generate 4-5 suggested questions from the initial representative chunks (never fails indexing)
+    const suggestedQuestions = await generateSuggestedQuestionsForChunks(
+      chunkDescriptors.slice(0, 6),
+      safeFileName,
+    );
+
+    await Document.findByIdAndUpdate(parentDocId, {
+      $set: {
+        status: "ready",
+        chunkCount: docsToSave.length,
+        totalChunks: docsToSave.length,
+        embeddedChunks: docsToSave.length,
+        pages: totalPages,
+        totalPageCount: totalPages,
+        indexedPageCount: indexedPages,
+        vectorTier: targetTier,
+        indexingProgress: targetProgress,
+        suggestedQuestions,
+        errorMessage: null,
+      },
+    });
+
+    logger.info("pdf_background_indexing_complete", {
+      documentId: String(parentDocId),
+      chunks: docsToSave.length,
+      indexedPages,
+      totalPages,
+      vectorTier: targetTier,
+    });
+  } catch (processingError) {
+    logger.error("pdf_processing_failed", {
+      error: processingError.message,
+      documentId: String(parentDocId),
+    });
+
+    // Clean up any partially inserted chunks on mid-way failure
+    try {
+      await DocumentChunk.deleteMany({ documentId: parentDocId });
+    } catch (chunkCleanupErr) {
+      logger.error("chunk_cleanup_failed", {
+        error: chunkCleanupErr.message,
+        documentId: String(parentDocId),
+      });
+    }
+
+    // Clean up orphaned Cloudinary raw asset or local fallback file on ingestion failure
+    if (uploadedPublicId) {
+      try {
+        await cloudinary.uploader.destroy(uploadedPublicId, { resource_type: "raw" });
+      } catch (destroyErr) {
+        logger.error("cloudinary_cleanup_failed", { error: destroyErr.message });
+      }
+    }
+    await deleteLocalFallbackPdf(parentDocId);
+    bufferCache.delete(String(parentDocId));
+
+    // Update document status to 'failed' and save errorMessage
+    try {
+      await Document.findByIdAndUpdate(parentDocId, {
+        $set: {
+          status: "failed",
+          errorMessage: processingError.message || "Document processing failed.",
+          totalChunks: 0,
+          embeddedChunks: 0,
+          indexingProgress: 0,
+        },
+      });
+    } catch (statusErr) {
+      logger.error("document_failed_status_update_error", {
+        error: statusErr.message,
+        documentId: String(parentDocId),
+      });
+    }
+  }
+};
+
 export const uploadAndProcessPDF = async (req, res) => {
   try {
     if (!req.file) {
-      return res.status(400).send("No file uploaded.");
+      return res.status(400).json({ error: "No file uploaded.", message: "No file uploaded." });
     }
+
+    if (!isValidPdfMagicBytes(req.file.buffer)) {
+      return res.status(400).json({
+        error: "Invalid PDF file: magic byte signature (%PDF-) verification failed.",
+        message: "Invalid PDF file: magic byte signature (%PDF-) verification failed.",
+      });
+    }
+
+    const safeFileName = sanitizeFileName(req.file.originalname);
 
     const { workspace_id } = req.body;
     const workspaceId = (workspace_id && mongoose.Types.ObjectId.isValid(workspace_id))
@@ -134,15 +774,6 @@ export const uploadAndProcessPDF = async (req, res) => {
       });
     }
 
-    // 1. Upload to Cloudinary first to get required fields for parent document
-    let cloudinaryResult;
-    try {
-      cloudinaryResult = await uploadPDFToCloudinary(req.file.buffer, req.file.originalname);
-    } catch (uploadError) {
-      logger.error("cloudinary_upload_failed", { error: uploadError.message });
-      return res.status(500).json({ error: "Failed to upload file to Cloudinary storage." });
-    }
-
     const formatBytes = (bytes) => {
       if (!bytes || bytes === 0) return "0 KB";
       const k = 1024;
@@ -153,135 +784,42 @@ export const uploadAndProcessPDF = async (req, res) => {
 
     const fileSizeNum = req.file.size || req.file.buffer?.length || 0;
 
-    // 2. Create the document record with 'processing' status and explicit Cloudinary public ID
+    // Create the document record immediately with 'processing' status
     const parentDoc = await Document.create({
       userId: req.user._id,
       workspace_id: workspaceId,
-      fileName: req.file.originalname,
-      name: req.file.originalname,
-      pdfUrl: cloudinaryResult.secure_url,
-      cloudinaryPublicId: cloudinaryResult.public_id,
-      publicId: cloudinaryResult.public_id,
+      fileName: safeFileName,
+      name: safeFileName,
+      pdfUrl: "",
+      cloudinaryPublicId: null,
+      publicId: null,
       fileSize: fileSizeNum,
       size: formatBytes(fileSizeNum),
       pages: 1,
       totalPageCount: 1,
       indexedPageCount: 0,
       vectorTier: "100%",
-      indexingProgress: 100,
+      indexingProgress: 0,
       status: "processing",
     });
 
-    // 3. Process the file contents inside a try...catch block
-    try {
-      let parsedData;
-      try {
-        parsedData = await extractPdfPages(req.file.buffer, 1, Infinity);
-      } catch (parseError) {
-        throw new Error("Failed to parse PDF. The file may be corrupted or invalid.");
-      }
-
-      const totalPages = parsedData.totalPages || 1;
-      const textToIndex = parsedData.fullText;
-      const targetTier = "complete";
-      const indexedPages = totalPages;
-      const progress = 100;
-
-      if (!textToIndex || textToIndex.trim().length === 0) {
-        throw new Error("Failed to extract readable text from the document pages.");
-      }
-
-      // Chunking: RecursiveCharacterTextSplitter with chunkSize: 800, chunkOverlap: 120
-      const splitter = new RecursiveCharacterTextSplitter({
-        chunkSize: 800,
-        chunkOverlap: 120,
-        separators: ["\n\n", "\n", ". ", "? ", "! ", " ", ""],
-      });
-
-      // Target all pages for 100% full-document indexing
-      const targetPages = parsedData.pages;
-
-      // 1. Extract and split all pages into chunk descriptors
-      const chunkDescriptors = [];
-      for (const pageItem of targetPages) {
-        const cleanedPageText = cleanExtractedText(pageItem.text);
-        if (!cleanedPageText || !cleanedPageText.trim()) continue;
-        const pageChunks = await splitter.splitText(cleanedPageText);
-        for (const chunkText of pageChunks) {
-          const cleanedChunk = cleanExtractedText(chunkText);
-          if (!cleanedChunk || !cleanedChunk.trim()) continue;
-          chunkDescriptors.push({
-            pageNumber: pageItem.pageNumber || 1,
-            text: cleanedChunk,
-          });
-        }
-      }
-
-      if (chunkDescriptors.length === 0) {
-        throw new Error("No text chunks could be generated from the PDF text.");
-      }
-
-      // 2. Batched ONNX vectorization yielding to event loop between mini-batches
-      const chunkTexts = chunkDescriptors.map((c) => c.text);
-      const embeddings = await getLocalEmbeddingsBatch(chunkTexts, 16);
-
-      const docsToSave = chunkDescriptors.map((desc, i) => ({
-        documentId: parentDoc._id,
+    // Dispatch Cloudinary upload + text extraction + batched embeddings asynchronously
+    const fileBuffer = req.file.buffer;
+    setImmediate(() => {
+      processDocumentInBackground({
+        parentDocId: parentDoc._id,
         userId: req.user._id,
-        workspace_id: workspaceId,
-        fileName: req.file.originalname,
-        text: desc.text,
-        embedding: embeddings[i],
-        metadata: {
-          pageNumber: desc.pageNumber,
-        },
-      }));
-
-      // Bulk-insert DocumentChunk records in batches of 150 with unordered writes
-      for (let i = 0; i < docsToSave.length; i += 150) {
-        await DocumentChunk.insertMany(docsToSave.slice(i, i + 150), { ordered: false });
-      }
-
-      // Update document status and tiered metrics
-      parentDoc.status = "ready";
-      parentDoc.chunkCount = docsToSave.length;
-      parentDoc.pages = totalPages;
-      parentDoc.totalPageCount = totalPages;
-      parentDoc.indexedPageCount = indexedPages;
-      parentDoc.vectorTier = targetTier;
-      parentDoc.indexingProgress = progress;
-      await parentDoc.save();
-
-      return res.status(200).json({
-        message: `Successfully indexed ${docsToSave.length} chunks (${targetTier} - ${indexedPages}/${totalPages} pages).`,
-        document: parentDoc,
+        workspaceId,
+        fileBuffer,
+        safeFileName,
       });
+    });
 
-    } catch (processingError) {
-      logger.error("pdf_processing_failed", { error: processingError.message, documentId: parentDoc._id });
-      
-      // Clean up orphaned Cloudinary raw asset on ingestion failure
-      if (parentDoc?.cloudinaryPublicId) {
-        try {
-          await cloudinary.uploader.destroy(parentDoc.cloudinaryPublicId, { resource_type: "raw" });
-        } catch (destroyErr) {
-          logger.error("cloudinary_cleanup_failed", { error: destroyErr.message });
-        }
-      }
-
-      // Update document status to 'failed' and save errorMessage
-      parentDoc.status = "failed";
-      parentDoc.errorMessage = processingError.message;
-      await parentDoc.save();
-
-      // Return HTTP 422 with the failed status object
-      return res.status(422).json({
-        message: "Document processing failed.",
-        error: processingError.message,
-        document: parentDoc,
-      });
-    }
-
+    return res.status(202).json({
+      success: true,
+      message: "Document accepted for background upload and indexing.",
+      document: parentDoc,
+    });
   } catch (error) {
     logger.error("upload_and_process_pdf_root_failed", { error: error.message });
     return res.status(500).json({ message: "Failed to upload and process PDF" });
@@ -296,12 +834,12 @@ export const expandVectorTier = async (req, res) => {
     const { id } = req.params;
     const userId = req.user?._id || req.user?.id;
 
-    if (!id) {
-      return res.status(400).json({ message: "Document ID is required." });
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: "Valid document ID is required." });
     }
 
     const doc = await Document.findOne({
-      $or: [{ _id: mongoose.Types.ObjectId.isValid(id) ? new mongoose.Types.ObjectId(id) : null }, { id: id }].filter(Boolean),
+      _id: new mongoose.Types.ObjectId(id),
       userId,
     });
 
@@ -360,38 +898,13 @@ export const expandVectorTier = async (req, res) => {
       });
     }
 
-    // 1. Fetch PDF buffer from Cloudinary
-    let publicId = doc.cloudinaryPublicId || doc.publicId;
-    if (!publicId && doc.pdfUrl) {
-      const match = doc.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
-      if (match && match[1]) {
-        publicId = decodeURIComponent(match[1]);
-      }
-    }
-
-    let downloadUrl = null;
-    if (publicId) {
-      downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
-        resource_type: "raw",
-        type: "upload",
-        attachment: false,
-        expires_at: Math.floor(Date.now() / 1000) + 3600,
+    // 1. Load PDF buffer from cache, local disk fallback, or Cloudinary
+    const { pdfBuffer, errorStatus, errorMessage } = await loadDocumentPdfBuffer(doc);
+    if (!pdfBuffer) {
+      return res.status(errorStatus || 502).json({
+        message: errorMessage || "Failed to load PDF stream from storage for expansion.",
       });
-    } else if (doc.pdfUrl) {
-      downloadUrl = doc.pdfUrl;
     }
-
-    if (!downloadUrl) {
-      return res.status(400).json({ message: "No PDF asset ID or URL associated with this document." });
-    }
-
-    const response = await fetch(downloadUrl);
-    if (!response.ok) {
-      return res.status(502).json({ message: "Failed to download PDF stream from storage for expansion." });
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    const pdfBuffer = Buffer.from(arrayBuffer);
 
     // 2. Extract only the incremental page slice [startPage, endPage]
     const parsedData = await extractPdfPages(pdfBuffer, startPage, endPage);
@@ -451,7 +964,10 @@ export const expandVectorTier = async (req, res) => {
     }
 
     // 4. Update document metadata
-    doc.chunkCount = (doc.chunkCount || 0) + docsToSave.length;
+    const updatedChunkCount = (doc.chunkCount || 0) + docsToSave.length;
+    doc.chunkCount = updatedChunkCount;
+    doc.totalChunks = updatedChunkCount;
+    doc.embeddedChunks = updatedChunkCount;
     doc.indexedPageCount = endPage;
     doc.vectorTier = endPage >= totalPages ? "complete" : nextTier;
     doc.indexingProgress = endPage >= totalPages ? 100 : targetProgress;
@@ -476,9 +992,67 @@ export const listDocuments = async (req, res) => {
   }
 };
 
+/**
+ * Returns cached suggestedQuestions for a document, or generates and caches them
+ * on-demand from its existing DocumentChunk records if not yet populated.
+ */
+export const getDocumentSuggestions = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: "Valid document ID is required." });
+    }
+
+    const doc = await Document.findOne({
+      _id: new mongoose.Types.ObjectId(id),
+      userId: req.user._id,
+    });
+
+    if (!doc) {
+      return res.status(404).json({ message: "Document not found." });
+    }
+
+    if (Array.isArray(doc.suggestedQuestions) && doc.suggestedQuestions.length > 0) {
+      return res.status(200).json({ suggestedQuestions: doc.suggestedQuestions });
+    }
+
+    const chunks = await DocumentChunk.find({
+      documentId: doc._id,
+      userId: req.user._id,
+    })
+      .sort({ "metadata.pageNumber": 1, _id: 1 })
+      .limit(6)
+      .select("text metadata")
+      .lean();
+
+    if (!chunks || chunks.length === 0) {
+      return res.status(200).json({ suggestedQuestions: [] });
+    }
+
+    const suggestedQuestions = await generateSuggestedQuestionsForChunks(
+      chunks,
+      doc.fileName || doc.name || "document.pdf",
+    );
+
+    await Document.updateOne(
+      { _id: doc._id, userId: req.user._id },
+      { $set: { suggestedQuestions } },
+    );
+
+    return res.status(200).json({ suggestedQuestions });
+  } catch (error) {
+    logger.error("get_document_suggestions_failed", { error: error.message });
+    return res.status(500).json({ message: "Failed to generate suggested questions." });
+  }
+};
+
 export const deleteDocument = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: "Valid document ID is required" });
+    }
+
     const doc = await Document.findOne({ _id: id, userId: req.user._id });
     if (!doc) {
       return res.status(404).json({ message: "Document not found" });
@@ -493,7 +1067,9 @@ export const deleteDocument = async (req, res) => {
     }
 
     await DocumentChunk.deleteMany({ documentId: doc._id, userId: req.user._id });
-    await Document.deleteOne({ _id: doc._id });
+    await Document.deleteOne({ _id: doc._id, userId: req.user._id });
+    await deleteLocalFallbackPdf(doc._id);
+    bufferCache.delete(String(doc._id));
 
     return res.status(200).json({ message: "Document and its chunks deleted successfully" });
   } catch (error) {
@@ -501,9 +1077,35 @@ export const deleteDocument = async (req, res) => {
   }
 };
 
-// In-memory cache for recent PDF buffers to make preview streaming and page-flipping instantaneous
+// Bounded in-memory LRU cache for recent PDF buffers to prevent V8 heap OOM
 const bufferCache = new Map(); // key: docId, value: { buffer, timestamp }
 const CACHE_TTL = 1000 * 60 * 10; // 10 minutes
+const MAX_CACHE_ENTRIES = 20;
+
+const getCachedPdfBuffer = (cacheKey) => {
+  const cached = bufferCache.get(cacheKey);
+  if (!cached) return null;
+  if (Date.now() - cached.timestamp >= CACHE_TTL) {
+    bufferCache.delete(cacheKey);
+    return null;
+  }
+  // Refresh LRU order
+  bufferCache.delete(cacheKey);
+  bufferCache.set(cacheKey, cached);
+  return cached.buffer;
+};
+
+const setCachedPdfBuffer = (cacheKey, buffer) => {
+  if (bufferCache.has(cacheKey)) {
+    bufferCache.delete(cacheKey);
+  } else if (bufferCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = bufferCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      bufferCache.delete(oldestKey);
+    }
+  }
+  bufferCache.set(cacheKey, { buffer, timestamp: Date.now() });
+};
 
 export const streamDocumentPdf = async (req, res) => {
   try {
@@ -529,66 +1131,88 @@ export const streamDocumentPdf = async (req, res) => {
       return res.status(404).json({ message: "Document not found or unauthorized" });
     }
 
-    let pdfBuffer = null;
-    const cacheKey = String(document._id || id);
-    const cached = bufferCache.get(cacheKey);
-
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-      pdfBuffer = cached.buffer;
-    } else {
-      let publicId = document.cloudinaryPublicId || document.publicId;
-
-      if (!publicId && document.pdfUrl) {
-        const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
-        if (match && match[1]) {
-          publicId = decodeURIComponent(match[1]);
-        }
-      }
-
-      let downloadUrl = null;
-
-      if (publicId) {
-        downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
-          resource_type: "raw",
-          type: "upload",
-          attachment: false,
-          expires_at: Math.floor(Date.now() / 1000) + 7200,
-        });
-      } else if (document.pdfUrl) {
-        downloadUrl = document.pdfUrl;
-      }
-
-      if (!downloadUrl) {
-        return res.status(400).json({ message: "No asset URL found for document" });
-      }
-
-      // Fetch upstream asset from Cloudinary
-      const upstreamResponse = await fetch(downloadUrl, { redirect: "follow" });
-      if (!upstreamResponse.ok) {
-        console.error("[CLOUDINARY_FETCH_FAIL]:", upstreamResponse.status, upstreamResponse.statusText);
-        return res.status(upstreamResponse.status).json({ message: "Upstream storage fetch failed" });
-      }
-
-      const arrayBuffer = await upstreamResponse.arrayBuffer();
-      pdfBuffer = Buffer.from(arrayBuffer);
-
-      // Verify PDF Magic Bytes (%PDF)
-      if (pdfBuffer.slice(0, 4).toString() !== "%PDF") {
-        console.error("[INVALID_PDF]: First bytes:", pdfBuffer.slice(0, 50).toString());
-        return res.status(502).json({ message: "Storage provider did not return valid PDF data" });
-      }
-
-      bufferCache.set(cacheKey, { buffer: pdfBuffer, timestamp: Date.now() });
+    if (document.status === "failed") {
+      return res.status(422).json({
+        message: document.errorMessage || "Document processing failed.",
+        status: "failed",
+      });
     }
 
-    // Strict inline headers that satisfy browser CORS, React-PDF, and disarm IDM
+    if (document.status === "processing" && !getCachedPdfBuffer(String(document._id || id)) && !document.pdfUrl) {
+      return res.status(409).json({
+        message: "Document is still uploading/indexing. Please retry shortly.",
+        status: "processing",
+      });
+    }
+
+    const cacheKey = String(document._id || id);
+    const { pdfBuffer, errorStatus, errorMessage } = await loadDocumentPdfBuffer(document);
+    if (!pdfBuffer) {
+      return res.status(errorStatus || 502).json({
+        message: errorMessage || "Failed to fetch document PDF",
+      });
+    }
+
+    const totalSize = pdfBuffer.length;
+    const etag = `"${cacheKey}-${totalSize}"`;
+
+    // Strict inline headers that satisfy browser CORS, pdf.js Range streaming, and disarm IDM
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(document.name || document.fileName || "document.pdf")}"`);
-    res.setHeader("Content-Length", pdfBuffer.length);
     res.setHeader("Accept-Ranges", "bytes");
     res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("ETag", etag);
     res.setHeader("X-Content-Type-Options", "nosniff");
 
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && typeof rangeHeader === "string" && totalSize > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+      if (!match) {
+        res.setHeader("Content-Range", `bytes */${totalSize}`);
+        return res.status(416).end();
+      }
+
+      const [, startStr, endStr] = match;
+      let start;
+      let end;
+
+      if (startStr === "" && endStr === "") {
+        res.setHeader("Content-Range", `bytes */${totalSize}`);
+        return res.status(416).end();
+      } else if (startStr === "") {
+        // Suffix byte range: bytes=-<suffixLength>
+        const suffixLength = Number.parseInt(endStr, 10);
+        if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+          res.setHeader("Content-Range", `bytes */${totalSize}`);
+          return res.status(416).end();
+        }
+        start = Math.max(0, totalSize - suffixLength);
+        end = totalSize - 1;
+      } else {
+        start = Number.parseInt(startStr, 10);
+        end = endStr !== "" ? Number.parseInt(endStr, 10) : totalSize - 1;
+      }
+
+      if (
+        !Number.isFinite(start) ||
+        !Number.isFinite(end) ||
+        start < 0 ||
+        start >= totalSize ||
+        end < start
+      ) {
+        res.setHeader("Content-Range", `bytes */${totalSize}`);
+        return res.status(416).end();
+      }
+
+      end = Math.min(end, totalSize - 1);
+      const chunk = pdfBuffer.subarray(start, end + 1);
+
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
+      res.setHeader("Content-Length", chunk.length);
+      return res.status(206).end(chunk);
+    }
+
+    res.setHeader("Content-Length", totalSize);
     return res.status(200).end(pdfBuffer);
   } catch (error) {
     console.error("[STREAM_PDF_ERROR]:", error);
@@ -619,49 +1243,25 @@ export const getDocumentPagePreview = async (req, res) => {
       return res.status(404).json({ message: "Document not found" });
     }
 
-    let pdfBuffer = null;
-    const cacheKey = String(document._id || id);
-    const cached = bufferCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-      pdfBuffer = cached.buffer;
-    } else {
-      // Fetch binary from Cloudinary
-      let publicId = document.cloudinaryPublicId || document.publicId;
+    if (document.status === "failed") {
+      return res.status(422).json({
+        message: document.errorMessage || "Document processing failed.",
+        status: "failed",
+      });
+    }
 
-      if (!publicId && document.pdfUrl) {
-        const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
-        if (match && match[1]) {
-          publicId = decodeURIComponent(match[1]);
-        }
-      }
+    if (document.status === "processing" && !getCachedPdfBuffer(String(document._id || id)) && !document.pdfUrl) {
+      return res.status(409).json({
+        message: "Document is still uploading/indexing. Please retry shortly.",
+        status: "processing",
+      });
+    }
 
-      let downloadUrl = null;
-
-      if (publicId) {
-        downloadUrl = cloudinary.utils.private_download_url(publicId, "pdf", {
-          resource_type: "raw",
-          type: "upload",
-          attachment: false,
-          expires_at: Math.floor(Date.now() / 1000) + 7200,
-        });
-      } else if (document.pdfUrl) {
-        downloadUrl = document.pdfUrl;
-      }
-
-      if (!downloadUrl) {
-        return res.status(400).json({ message: "No PDF asset URL available" });
-      }
-
-      const response = await fetch(downloadUrl, { redirect: "follow" });
-      if (!response.ok) {
-        return res.status(response.status).json({ message: "Failed to fetch asset from storage" });
-      }
-
-      const arrayBuf = await response.arrayBuffer();
-      pdfBuffer = Buffer.from(arrayBuf);
-
-      // Cache buffer
-      bufferCache.set(cacheKey, { buffer: pdfBuffer, timestamp: Date.now() });
+    const { pdfBuffer, errorStatus, errorMessage } = await loadDocumentPdfBuffer(document);
+    if (!pdfBuffer) {
+      return res.status(errorStatus || 502).json({
+        message: errorMessage || "Failed to fetch asset from storage",
+      });
     }
 
     // Render requested page to JPEG
@@ -684,11 +1284,14 @@ export const getDocumentPagePreview = async (req, res) => {
 };
 
 export const searchChunks = async (req, res) => {
-  const { query, generateResponse = false } = req.body;
+  const { query, generateResponse = false } = req.body || {};
 
   try {
-    if (!query) {
-      return res.status(400).send("Search query is required.");
+    if (typeof query !== "string" || !query.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Search query must be a non-empty string.",
+      });
     }
 
     const dbName = mongoose.connection.name;
@@ -716,6 +1319,7 @@ export const searchChunks = async (req, res) => {
             _id: 1,
             text: 1,
             fileName: 1,
+            metadata: 1,
             score: { $meta: "vectorSearchScore" },
           },
         },
@@ -729,7 +1333,22 @@ export const searchChunks = async (req, res) => {
       return res.json({ mode: "search", results });
     }
 
-    const contextText = results.map((doc) => doc.text).join("\n\n");
+    if (results.length === 0) {
+      return res.json({
+        mode: "generate",
+        answer: "I cannot find sufficient evidence in the uploaded documents to answer this question.",
+        sources: [],
+      });
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      return res.status(503).json({
+        success: false,
+        message: "Generation service is not configured.",
+      });
+    }
+
+    const contextText = results.map((doc) => cleanExtractedText(doc.text || "")).join("\n\n");
     const model = genAI.getGenerativeModel({ model: "gemini-1.5-flash" });
 
     const prompt = `

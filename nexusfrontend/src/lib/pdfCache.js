@@ -1,11 +1,24 @@
 import API_BASE_URL from "@/lib/apiBaseUrl";
 
-// Module-level shared in-memory ArrayBuffer cache
+// Module-level shared in-memory ArrayBuffer cache (bounded LRU)
 // Key: documentId (or cacheKey) -> Value: ArrayBuffer
+const MAX_PDF_CACHE_ENTRIES = 12;
 const arrayBufferCache = new Map();
 const inFlightRequests = new Map();
 // Cache memoized { data: Uint8Array } object wrappers so react-pdf receives referentially stable file prop
 const pdfObjectCache = new Map();
+
+function setLruEntry(map, key, value) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_PDF_CACHE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
+    }
+  }
+  map.set(key, value);
+}
 
 /**
  * Retrieves cached in-memory PDF data or fetches the binary as an ArrayBuffer once.
@@ -29,7 +42,9 @@ export async function getPdfData({
   const cacheKey = documentId ? String(documentId) : customUrl;
 
   if (!forceRefresh && cacheKey && pdfObjectCache.has(cacheKey)) {
-    return pdfObjectCache.get(cacheKey);
+    const cached = pdfObjectCache.get(cacheKey);
+    setLruEntry(pdfObjectCache, cacheKey, cached);
+    return cached;
   }
 
   const buffer = await getPdfArrayBuffer({
@@ -41,7 +56,7 @@ export async function getPdfData({
 
   const stableObject = { data: new Uint8Array(buffer) };
   if (cacheKey) {
-    pdfObjectCache.set(cacheKey, stableObject);
+    setLruEntry(pdfObjectCache, cacheKey, stableObject);
   }
   return stableObject;
 }
@@ -113,7 +128,7 @@ export async function getPdfArrayBuffer({
       }
 
       const buffer = await response.arrayBuffer();
-      arrayBufferCache.set(cacheKey, buffer);
+      setLruEntry(arrayBufferCache, cacheKey, buffer);
       return buffer;
     } finally {
       inFlightRequests.delete(cacheKey);
@@ -141,6 +156,22 @@ export function invalidatePdfCache(documentId) {
  */
 export async function fetchPdfBytes(documentId, baseUrl) {
   return getPdfArrayBuffer({ documentId, baseUrl });
+}
+
+export async function getCachedPdfBuffer(documentId, baseUrl) {
+  return getPdfArrayBuffer({ documentId, baseUrl });
+}
+
+/**
+ * Background-prefetch a PDF ArrayBuffer into the in-memory LRU cache without throwing.
+ * @param {string} documentId
+ * @param {string} [baseUrl]
+ */
+export function prefetchPdf(documentId, baseUrl) {
+  if (!documentId || typeof window === "undefined") return;
+  getPdfData({ documentId: String(documentId), baseUrl }).catch(() => {
+    // Silent background prefetch
+  });
 }
 
 /**

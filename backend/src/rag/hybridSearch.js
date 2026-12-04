@@ -91,6 +91,7 @@ function computeLexicalScore(chunkText = "", { keywords, phrases }) {
  * @param {string} params.queryText - Natural language query
  * @param {string|mongoose.Types.ObjectId} params.userId - Authenticated user ID
  * @param {string|mongoose.Types.ObjectId} [params.documentId] - Scoped document ID (optional)
+ * @param {Array<string|mongoose.Types.ObjectId>} [params.documentIds] - Scoped document IDs for multi-PDF queries (optional)
  * @param {number[]} params.queryVector - 384-dimensional query embedding vector
  * @param {number} [params.limit=12] - Number of top chunks to return
  * @param {number} [params.topK] - Alias for limit
@@ -101,6 +102,7 @@ export const hybridSearch = async ({
   queryText = "",
   userId,
   documentId,
+  documentIds,
   queryVector,
   limit = 12,
   topK,
@@ -116,13 +118,22 @@ export const hybridSearch = async ({
     ? new mongoose.Types.ObjectId(userId)
     : userId;
 
-  const docObjId = documentId && mongoose.Types.ObjectId.isValid(documentId)
-    ? new mongoose.Types.ObjectId(documentId)
-    : null;
+  const rawDocIds =
+    Array.isArray(documentIds) && documentIds.length > 0
+      ? documentIds
+      : documentId
+        ? [documentId]
+        : [];
+
+  const validDocObjIds = rawDocIds
+    .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+    .map((id) => new mongoose.Types.ObjectId(id));
 
   const baseFilter = { userId: userObjId };
-  if (docObjId) {
-    baseFilter.documentId = docObjId;
+  if (validDocObjIds.length === 1) {
+    baseFilter.documentId = validDocObjIds[0];
+  } else if (validDocObjIds.length > 1) {
+    baseFilter.documentId = { $in: validDocObjIds };
   }
 
   // 1. Fetch relevant chunks from MongoDB

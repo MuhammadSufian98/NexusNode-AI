@@ -20,7 +20,7 @@ const documentSchema = new mongoose.Schema(
     },
     pdfUrl: {
       type: String,
-      required: true,
+      default: "",
     },
     cloudinaryPublicId: {
       type: String,
@@ -55,6 +55,14 @@ const documentSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    totalChunks: {
+      type: Number,
+      default: 0,
+    },
+    embeddedChunks: {
+      type: Number,
+      default: 0,
+    },
     totalPageCount: {
       type: Number,
       default: 1,
@@ -71,6 +79,10 @@ const documentSchema = new mongoose.Schema(
     indexingProgress: {
       type: Number,
       default: 100,
+    },
+    suggestedQuestions: {
+      type: [String],
+      default: [],
     },
     uploadedAt: {
       type: Date,

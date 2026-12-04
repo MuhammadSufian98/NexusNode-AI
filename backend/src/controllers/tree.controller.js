@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import DocumentTree from "../models/DocumentTree.js";
 import DocumentChunk from "../rag/documentChunks.model.js";
 import Document from "../rag/documents.model.js";
@@ -33,17 +34,35 @@ export const buildSingleDocumentTree = async (req, res) => {
     const { documentId } = req.params;
     const userId = req.user._id;
 
-    const existingTree = await DocumentTree.findOne({ userId, documentId });
+    if (!documentId || !mongoose.Types.ObjectId.isValid(documentId)) {
+      return res.status(400).json({ message: "Valid documentId is required" });
+    }
+
+    const docObjectId = new mongoose.Types.ObjectId(documentId);
+
+    const existingTree = await DocumentTree.findOne({
+      userId,
+      documentId: docObjectId,
+    });
     if (existingTree) {
       return res.status(200).json(existingTree);
     }
 
-    const document = await Document.findOne({ _id: documentId, userId });
+    const document = await Document.findOne({ _id: docObjectId, userId });
     if (!document) {
       return res.status(404).json({ message: "Document not found" });
     }
 
-    const chunks = await DocumentChunk.find({ documentId, userId })
+    if (document.status !== "ready") {
+      return res.status(400).json({
+        message: "Document is still processing or failed indexing",
+      });
+    }
+
+    const chunks = await DocumentChunk.find({
+      documentId: docObjectId,
+      userId,
+    })
       .select("text")
       .lean();
 
@@ -91,7 +110,7 @@ ${outlineFragments}`;
 
     const newTree = await DocumentTree.create({
       userId,
-      documentId,
+      documentId: docObjectId,
       treeData,
       isGenerated: true,
     });
@@ -102,7 +121,7 @@ ${outlineFragments}`;
       error: error.message,
       stack: error.stack,
     });
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ message: "Failed to build document knowledge tree" });
   }
 };
 
@@ -176,7 +195,7 @@ ${outlineSummary}`;
       error: error.message,
       stack: error.stack,
     });
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ message: "Failed to build global knowledge tree" });
   }
 };
 
@@ -193,6 +212,6 @@ export const getGeneratedTreeIds = async (req, res) => {
       error: error.message,
       stack: error.stack,
     });
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ message: "Failed to fetch generated tree IDs" });
   }
 };

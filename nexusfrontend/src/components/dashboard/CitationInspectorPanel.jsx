@@ -297,6 +297,9 @@ export default function CitationInspectorPanel({
 
       {/* Slide-Over Drawer Container */}
       <motion.aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="Citation Inspector"
         initial={{ x: "100%", opacity: 0 }}
         animate={{ x: 0, opacity: 1 }}
         exit={{ x: "100%", opacity: 0 }}

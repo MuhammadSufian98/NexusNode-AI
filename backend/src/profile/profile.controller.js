@@ -38,10 +38,12 @@ const maskEmail = (email = "") => {
 
 const publicUser = (user, stats = {}) => {
   const ragPrefs = user.ragPreferences || {};
+  const p = user.personalization || {};
   return {
     id: String(user._id),
     _id: String(user._id),
     email: user.email,
+    username: user.username || "",
     full_name: user.full_name,
     name: user.full_name,
     isVerified: Boolean(user.isVerified),
@@ -53,6 +55,14 @@ const publicUser = (user, stats = {}) => {
     roleTitle: user.roleTitle || "",
     organization: user.organization || "",
     plan: user.plan || "free",
+    personalization: {
+      role: p.role || "",
+      customRole: p.customRole || "",
+      field: p.field || "",
+      customField: p.customField || "",
+      qualification: p.qualification || "",
+      isComplete: Boolean(p.isComplete),
+    },
     ragPreferences: {
       domainRole: ragPrefs.domainRole || "student_researcher",
       responseStyle: ragPrefs.responseStyle || "detailed_academic",
@@ -106,7 +116,7 @@ export const getProfile = async (req, res) => {
     const startedAt = Date.now();
     const [user, documentCount, chunkCount, conversationCount] = await Promise.all([
       User.findById(req.user._id).select(
-        "_id email full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization ragPreferences plan usage",
+        "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan usage",
       ),
       Document.countDocuments({ userId: req.user._id }).catch(() => 0),
       DocumentChunk.countDocuments({ userId: req.user._id }).catch(() => 0),
@@ -376,17 +386,22 @@ export const changePassword = async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body || {};
 
-    if (!currentPassword || !newPassword) {
+    if (
+      typeof currentPassword !== "string" ||
+      typeof newPassword !== "string" ||
+      !currentPassword ||
+      !newPassword
+    ) {
       return res.status(400).json({
         success: false,
         message: "Both currentPassword and newPassword are required.",
       });
     }
 
-    if (typeof newPassword !== "string" || newPassword.length < 8) {
+    if (newPassword.length < 8 || newPassword.length > 128) {
       return res.status(400).json({
         success: false,
-        message: "New password must be at least 8 characters long.",
+        message: "New password must be between 8 and 128 characters long.",
       });
     }
 
@@ -443,6 +458,17 @@ export const changePassword = async (req, res) => {
   }
 };
 
+const hasValidImageMagicBytes = (buf) => {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  const isPng =
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isWebp =
+    buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buf.subarray(8, 12).toString("ascii") === "WEBP";
+  return isPng || isJpeg || isWebp;
+};
+
 export const uploadAvatar = async (req, res) => {
   try {
     if (!req.file) {
@@ -457,9 +483,9 @@ export const uploadAvatar = async (req, res) => {
       "image/webp",
     ]);
 
-    if (!allowedContentTypes.has(contentType)) {
+    if (!allowedContentTypes.has(contentType) || !hasValidImageMagicBytes(req.file.buffer)) {
       return res.status(400).json({
-        message: "Unsupported avatar type. Use PNG, JPG, JPEG, or WEBP",
+        message: "Unsupported or invalid avatar image. Use PNG, JPG, JPEG, or WEBP",
       });
     }
 
@@ -569,5 +595,57 @@ export const deleteAvatar = async (req, res) => {
       error: error.message,
     });
     return res.status(500).json({ message: "Failed to delete avatar" });
+  }
+};
+
+const sanitizePersonalizationStr = (val = "") =>
+  typeof val === "string" ? val.trim().slice(0, 80) : "";
+
+// PUT /api/profile/personalization
+export const updatePersonalization = async (req, res) => {
+  try {
+    const role = sanitizePersonalizationStr(req.body?.role);
+    const customRole = sanitizePersonalizationStr(req.body?.customRole);
+    const field = sanitizePersonalizationStr(req.body?.field);
+    const customField = sanitizePersonalizationStr(req.body?.customField);
+    const qualification = sanitizePersonalizationStr(req.body?.qualification);
+
+    const personalization = {
+      role,
+      customRole,
+      field,
+      customField,
+      qualification,
+      isComplete: true,
+    };
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { personalization } },
+      {
+        runValidators: true,
+        returnDocument: "after",
+      },
+    ).select(
+      "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan usage",
+    );
+
+    if (!updatedUser) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+
+    const userPayload = publicUser(updatedUser);
+    return res.status(200).json({
+      success: true,
+      user: userPayload,
+      personalization: userPayload.personalization,
+    });
+  } catch (error) {
+    logger.error("profile_personalization_update_failed", {
+      requestId: req.id,
+      userId: String(req.user?._id || ""),
+      error: error.message,
+    });
+    return res.status(500).json({ message: "Failed to update personalization" });
   }
 };

@@ -5,6 +5,7 @@ import { requireAuth } from "../auth/auth.controller.js";
 import {
   getProfile,
   updateProfile,
+  updatePersonalization,
   uploadAvatar,
   deleteAvatar,
   changePassword,
@@ -29,10 +30,28 @@ const upload = multer({
   },
 });
 
+const uploadSingleAvatar = (req, res, next) => {
+  upload.single("avatar")(req, res, (err) => {
+    if (err) {
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return res.status(400).json({
+          message: "Avatar file size limit exceeded. Maximum size allowed is 2MB.",
+        });
+      }
+      if (err.message && err.message.startsWith("MIME_TYPE_VALIDATION_FAILED")) {
+        return res.status(400).json({ message: err.message.split(": ")[1] });
+      }
+      return res.status(400).json({ message: err.message || "Avatar upload failed." });
+    }
+    return next();
+  });
+};
+
 router.get("/me", requireAuth, getProfile);
 router.patch("/", requireAuth, updateProfile);
 router.put("/", requireAuth, updateProfile);
-router.post("/avatar", requireAuth, upload.single("avatar"), uploadAvatar);
+router.put("/personalization", requireAuth, updatePersonalization);
+router.post("/avatar", requireAuth, uploadSingleAvatar, uploadAvatar);
 router.delete("/avatar", requireAuth, deleteAvatar);
 router.post("/change-password", requireAuth, changePassword);
 

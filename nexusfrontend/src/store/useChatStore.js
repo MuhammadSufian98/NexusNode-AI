@@ -13,6 +13,30 @@ import {
 } from "@/types/schemas";
 
 /**
+ * Summarize a user prompt into a clean 4-5 word conversation title
+ * @param {string} prompt
+ * @returns {string}
+ */
+function summarizePromptTitle(prompt) {
+  const cleaned = String(prompt || "")
+    .replace(/[`*_#>\[\]()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "New Conversation";
+  const words = cleaned.split(" ").slice(0, 5);
+  let title = words.join(" ").replace(/[.,;:!?-]+$/, "");
+  if (cleaned.split(" ").length > 5) {
+    title += "...";
+  }
+  return title.charAt(0).toUpperCase() + title.slice(1);
+}
+
+const isDefaultConversationTitle = (title) => {
+  const normalized = String(title || "").trim().toLowerCase();
+  return !normalized || normalized === "new conversation" || normalized === "new chat";
+};
+
+/**
  * Domain store for Chat, Conversations, and Neural Citations
  */
 export const useChatStore = create((set, get) => ({
@@ -37,6 +61,29 @@ export const useChatStore = create((set, get) => ({
   setPendingPrompt: (pendingPrompt) => set({ pendingPrompt }),
 
   clearMessages: () => set({ messages: [] }),
+
+  markMessageDone: (messageId) =>
+    set((state) => ({
+      messages: state.messages.map((msg) =>
+        msg.id === messageId ? { ...msg, status: "done", isStreaming: false } : msg
+      ),
+    })),
+
+  renameConversationLocal: (conversationId, newTitle) => {
+    const trimmed = String(newTitle || "").trim();
+    if (!conversationId || !trimmed) return;
+    set((state) => {
+      const updated = state.conversationsList.map((c) =>
+        c._id === conversationId || c.id === conversationId
+          ? { ...c, title: trimmed }
+          : c
+      );
+      return {
+        conversationsList: updated,
+        conversations: updated,
+      };
+    });
+  },
 
   resetChatState: () => {
     const controller = get().abortController;
@@ -77,15 +124,24 @@ export const useChatStore = create((set, get) => ({
   sendMessage: async (text, documentId = null) => {
     if (!text || !text.trim()) return;
 
+    const docStore = useDocumentStore.getState();
+    const selectedIds = Array.isArray(docStore.selectedDocumentIds)
+      ? docStore.selectedDocumentIds.filter(Boolean)
+      : [];
     const targetDocId =
       documentId ||
-      useDocumentStore.getState().selectedDocument?.id ||
-      useDocumentStore.getState().selectedDocument?._id;
+      docStore.selectedDocument?.id ||
+      docStore.selectedDocument?._id ||
+      selectedIds[0];
 
     if (!targetDocId) {
       toast.error("Please select a document first.");
       return;
     }
+
+    const activeGroupId = docStore.activeGroupId || null;
+    const effectiveDocIds =
+      selectedIds.length > 0 ? selectedIds : [String(targetDocId)];
 
     let currentConvId = get().activeConversationId || get().conversationId;
 
@@ -109,6 +165,7 @@ export const useChatStore = create((set, get) => ({
       id: userMsgId,
       role: "user",
       content: text,
+      status: "done",
       createdAt: new Date().toISOString(),
     });
 
@@ -117,6 +174,7 @@ export const useChatStore = create((set, get) => ({
       role: "assistant",
       content: "",
       citations: [],
+      status: "thinking",
       isStreaming: true,
       createdAt: new Date().toISOString(),
     });
@@ -134,22 +192,36 @@ export const useChatStore = create((set, get) => ({
     try {
       let accumulatedContent = "";
       let accumulatedCitations = [];
+      let receivedServerTitle = false;
 
       await chatApi.streamChatMessage({
         message: text,
         conversationId: currentConvId,
         documentId: targetDocId,
+        documentIds: effectiveDocIds,
+        groupId: activeGroupId,
         signal: controller.signal,
         onMeta: (meta) => {
           if (meta.conversationId && meta.conversationId !== currentConvId) {
             currentConvId = meta.conversationId;
             set({ activeConversationId: meta.conversationId, conversationId: meta.conversationId });
           }
+          if (meta.title || meta.conversationTitle) {
+            receivedServerTitle = true;
+            get().renameConversationLocal(currentConvId, meta.title || meta.conversationTitle);
+          }
+        },
+        onTitleUpdated: (newTitle) => {
+          if (newTitle) {
+            receivedServerTitle = true;
+            get().renameConversationLocal(currentConvId, newTitle);
+          }
         },
         onCitations: (citations) => {
           accumulatedCitations = citations.map((c) => ({
             documentId: c.documentId || targetDocId || "",
             fileName: c.fileName || c.documentName || "Document.pdf",
+            documentName: c.documentName || c.fileName || "Document.pdf",
             pageNumber: c.pageNumber || 1,
             textSnippet: c.textSnippet || c.snippet || "",
             snippet: c.snippet || c.textSnippet || "",
@@ -168,7 +240,11 @@ export const useChatStore = create((set, get) => ({
           set((state) => ({
             messages: state.messages.map((msg) =>
               msg.id === assistantMsgId
-                ? { ...msg, content: fullText }
+                ? {
+                    ...msg,
+                    content: fullText,
+                    status: fullText ? "typing" : msg.status,
+                  }
                 : msg
             ),
           }));
@@ -178,6 +254,7 @@ export const useChatStore = create((set, get) => ({
             accumulatedCitations = citations.map((c) => ({
               documentId: c.documentId || targetDocId || "",
               fileName: c.fileName || c.documentName || "Document.pdf",
+              documentName: c.documentName || c.fileName || "Document.pdf",
               pageNumber: c.pageNumber || 1,
               textSnippet: c.textSnippet || c.snippet || "",
               snippet: c.snippet || c.textSnippet || "",
@@ -185,8 +262,12 @@ export const useChatStore = create((set, get) => ({
             }));
             set((state) => ({
               messages: state.messages.map((msg) =>
-                msg.id === (verifiedMsgId || assistantMsgId)
-                  ? { ...msg, citations: accumulatedCitations }
+                msg.id === assistantMsgId || (verifiedMsgId && msg.id === verifiedMsgId)
+                  ? {
+                      ...msg,
+                      citations: accumulatedCitations,
+                      ...(verifiedMsgId ? { serverId: verifiedMsgId } : {}),
+                    }
                   : msg
               ),
             }));
@@ -196,12 +277,23 @@ export const useChatStore = create((set, get) => ({
           if (donePayload?.quota) {
             useAuth.getState().updateQuota(donePayload.quota);
           }
+          if (donePayload?.title || donePayload?.conversationTitle) {
+            receivedServerTitle = true;
+            get().renameConversationLocal(
+              currentConvId,
+              donePayload.title || donePayload.conversationTitle
+            );
+          }
           set((state) => ({
             isStreaming: false,
             streamingMessageId: null,
             messages: state.messages.map((msg) =>
               msg.id === assistantMsgId
-                ? { ...msg, isStreaming: false }
+                ? {
+                    ...msg,
+                    isStreaming: false,
+                    status: msg.content ? (msg.status === "done" ? "done" : "typing") : "done",
+                  }
                 : msg
             ),
           }));
@@ -211,14 +303,33 @@ export const useChatStore = create((set, get) => ({
           if (metaPayload?.quota) {
             useAuth.getState().updateQuota(metaPayload.quota);
           }
+          if (metaPayload?.title || metaPayload?.conversationTitle) {
+            receivedServerTitle = true;
+            get().renameConversationLocal(
+              currentConvId,
+              metaPayload.title || metaPayload.conversationTitle
+            );
+          }
         },
       });
 
       set((state) => {
+        const currentConv = state.conversationsList.find(
+          (c) => c._id === currentConvId || c.id === currentConvId
+        );
+        const shouldAutoRename =
+          !receivedServerTitle &&
+          currentConv &&
+          isDefaultConversationTitle(currentConv.title);
+        const fallbackTitle = shouldAutoRename
+          ? summarizePromptTitle(text)
+          : currentConv?.title;
+
         const updatedConversations = state.conversationsList.map((c) =>
           c._id === currentConvId || c.id === currentConvId
             ? {
                 ...c,
+                ...(fallbackTitle ? { title: fallbackTitle } : {}),
                 lastMessage: text.slice(0, 50),
                 updatedAt: new Date().toISOString(),
               }
@@ -233,6 +344,7 @@ export const useChatStore = create((set, get) => ({
                   content: accumulatedContent || msg.content || "Insight retrieved.",
                   citations: accumulatedCitations.length > 0 ? accumulatedCitations : msg.citations,
                   isStreaming: false,
+                  status: msg.content || accumulatedContent ? (msg.status === "done" ? "done" : "typing") : "done",
                 }
               : msg
           ),
@@ -284,7 +396,10 @@ export const useChatStore = create((set, get) => ({
 
     set({ isProcessing: true });
     try {
-      const payload = await chatApi.createConversation(targetDocId, title);
+      const payload = await chatApi.createConversation(targetDocId, title, {}, {
+        documentIds: useDocumentStore.getState().selectedDocumentIds,
+        groupId: useDocumentStore.getState().activeGroupId,
+      });
       const rawConv = payload.conversation || payload.session || {
         _id: payload.conversationId,
         id: payload.conversationId,

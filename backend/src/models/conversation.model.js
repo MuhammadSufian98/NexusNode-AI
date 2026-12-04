@@ -18,6 +18,15 @@ const conversationSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    documentIds: {
+      type: [
+        {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Document",
+        },
+      ],
+      default: [],
+    },
     title: {
       type: String,
       default: "New Chat Session",

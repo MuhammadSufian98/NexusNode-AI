@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 import { getUserQuotaStatus } from "../config/planLimits.js";
 
@@ -9,6 +10,16 @@ const userSchema = new mongoose.Schema(
       trim: true,
       minlength: 2,
       maxlength: 120,
+    },
+    username: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      minlength: 3,
+      maxlength: 24,
+      match: /^[a-z0-9_]+$/,
     },
     email: {
       type: String,
@@ -62,6 +73,14 @@ const userSchema = new mongoose.Schema(
       trim: true,
       maxlength: 100,
       default: "",
+    },
+    personalization: {
+      role: { type: String, default: "", trim: true, maxlength: 80 },
+      customRole: { type: String, default: "", trim: true, maxlength: 80 },
+      field: { type: String, default: "", trim: true, maxlength: 80 },
+      customField: { type: String, default: "", trim: true, maxlength: 80 },
+      qualification: { type: String, default: "", trim: true, maxlength: 80 },
+      isComplete: { type: Boolean, default: false },
     },
     ragPreferences: {
       domainRole: {
@@ -155,6 +174,49 @@ userSchema.methods.getQuotaStatus = function () {
 };
 
 const User = mongoose.model("User", userSchema);
+
+/**
+ * Startup migration helper: ensures any legacy User records missing a `username`
+ * receive a unique, valid username derived from their email prefix + 4-digit suffix.
+ */
+export async function migrateLegacyUsernames() {
+  const legacyUsers = await User.find({
+    $or: [
+      { username: { $exists: false } },
+      { username: null },
+      { username: "" },
+    ],
+  })
+    .select("_id email")
+    .lean();
+
+  if (!legacyUsers.length) return 0;
+
+  let migrated = 0;
+  for (const legacyUser of legacyUsers) {
+    const emailPrefix = String(legacyUser.email || "user")
+      .split("@")[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 19) || "user";
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const suffix = String(crypto.randomInt(1000, 10000));
+      const candidate = `${emailPrefix}${suffix}`.slice(0, 24);
+      const exists = await User.exists({ username: candidate });
+      if (!exists) {
+        await User.updateOne(
+          { _id: legacyUser._id },
+          { $set: { username: candidate } },
+        );
+        migrated++;
+        break;
+      }
+    }
+  }
+  return migrated;
+}
 
 export { getUserQuotaStatus };
 export default User;

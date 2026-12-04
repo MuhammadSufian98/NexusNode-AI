@@ -44,9 +44,10 @@ export async function getLocalEmbedding(text) {
  * 
  * @param {string[]} texts - Array of input texts to embed
  * @param {number} batchSize - Number of chunks per mini-batch (default 16)
+ * @param {Function|null} [onBatchComplete] - Optional async callback (embeddedCount, totalCount)
  * @returns {Promise<number[][]>} Array of 384-dimensional float arrays
  */
-export async function getLocalEmbeddingsBatch(texts = [], batchSize = 16) {
+export async function getLocalEmbeddingsBatch(texts = [], batchSize = 16, onBatchComplete = null) {
   if (!Array.isArray(texts) || texts.length === 0) {
     return [];
   }
@@ -84,6 +85,10 @@ export async function getLocalEmbeddingsBatch(texts = [], batchSize = 16) {
     }
 
     allEmbeddings.push(...batchList);
+
+    if (typeof onBatchComplete === "function") {
+      await onBatchComplete(allEmbeddings.length, texts.length);
+    }
 
     // Yield back to the Node.js event loop between mini-batches
     if (i + safeBatchSize < texts.length) {

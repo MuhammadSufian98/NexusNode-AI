@@ -8,16 +8,28 @@ import {
   registerUser,
   verifyEmailOtp,
 } from "@/services/authApi";
+import { updatePersonalization } from "@/services/profileApi";
 
 const defaultLoginForm = {
+  identifier: "",
   email: "",
   password: "",
 };
 
 const defaultSignupForm = {
   alias: "",
+  username: "",
   email: "",
   password: "",
+};
+
+const defaultPersonalization = {
+  role: "",
+  customRole: "",
+  field: "",
+  customField: "",
+  qualification: "",
+  isComplete: false,
 };
 
 const defaultOtp = ["", "", "", "", "", ""];
@@ -153,6 +165,7 @@ export const useAuth = create((set, get) => ({
   quota: DEFAULT_QUOTA,
   isAuthenticated: false,
   authChecked: false,
+  serverOffline: false,
 
   updateQuota: (nextQuota) =>
     set((state) => {
@@ -168,6 +181,7 @@ export const useAuth = create((set, get) => ({
 
   loginForm: { ...defaultLoginForm },
   signupForm: { ...defaultSignupForm },
+  personalizationForm: { ...defaultPersonalization },
   signupStep: "register",
   verificationCode: [...defaultOtp],
 
@@ -206,6 +220,14 @@ export const useAuth = create((set, get) => ({
       },
     })),
 
+  setPersonalizationField: (field, value) =>
+    set((state) => ({
+      personalizationForm: {
+        ...state.personalizationForm,
+        [field]: value,
+      },
+    })),
+
   setVerificationDigit: (index, value) =>
     set((state) => {
       const next = [...state.verificationCode];
@@ -232,21 +254,44 @@ export const useAuth = create((set, get) => ({
     }
   },
 
-  verifyAndRegister: async () => {
-    const { signupForm, verificationCode } = get();
+  verifyAndRegister: async (personalizationOverride = null) => {
+    const { signupForm, verificationCode, personalizationForm } = get();
     set({ loading: true, error: "" });
     try {
       const code = verificationCode.join("");
+      const cleanUsername = String(signupForm.username || "")
+        .trim()
+        .toLowerCase()
+        .replace(/^@+/, "");
+
+      const pSource = personalizationOverride || personalizationForm;
+      const resolvedRole =
+        pSource.role === "Other"
+          ? String(pSource.customRole || "Other").trim()
+          : pSource.role;
+      const resolvedField =
+        pSource.field === "Other"
+          ? String(pSource.customField || "Other").trim()
+          : pSource.field;
+
+      const personalizationPayload = {
+        role: resolvedRole || "",
+        field: resolvedField || "",
+        qualification: pSource.qualification || "",
+        isComplete: Boolean(pSource.isComplete),
+      };
 
       await registerUser({
         email: signupForm.email,
         password: signupForm.password,
         full_name: signupForm.alias,
+        username: cleanUsername || undefined,
         code,
+        personalization: personalizationPayload,
       });
 
       const loginPayload = await loginUser({
-        email: signupForm.email,
+        identifier: signupForm.email,
         password: signupForm.password,
       });
 
@@ -257,13 +302,22 @@ export const useAuth = create((set, get) => ({
 
       const loginUserObj = loginPayload?.user || null;
       const quota = normalizeQuota(loginUserObj?.quota, get().quota);
-      const user = loginUserObj ? { ...loginUserObj, quota } : null;
+      const user = loginUserObj
+        ? {
+            ...loginUserObj,
+            personalization:
+              loginUserObj.personalization || personalizationPayload,
+            quota,
+          }
+        : null;
 
       set({
         user,
         quota,
         isAuthenticated: true,
         authChecked: true,
+        hydrated: true,
+        serverOffline: false,
         loading: false,
         error: "",
       });
@@ -277,12 +331,47 @@ export const useAuth = create((set, get) => ({
     }
   },
 
+  savePersonalization: async (personalizationData) => {
+    const resolvedRole =
+      personalizationData.role === "Other"
+        ? String(personalizationData.customRole || "Other").trim()
+        : personalizationData.role;
+    const resolvedField =
+      personalizationData.field === "Other"
+        ? String(personalizationData.customField || "Other").trim()
+        : personalizationData.field;
+
+    const payload = {
+      role: resolvedRole || "",
+      field: resolvedField || "",
+      qualification: personalizationData.qualification || "",
+      isComplete: Boolean(
+        resolvedRole && resolvedField && personalizationData.qualification
+      ),
+    };
+
+    const res = await updatePersonalization(payload);
+    const updatedPersonalization = res?.personalization || payload;
+
+    set((state) => ({
+      personalizationForm: { ...defaultPersonalization, ...updatedPersonalization },
+      user: state.user
+        ? { ...state.user, personalization: updatedPersonalization }
+        : state.user,
+    }));
+
+    return updatedPersonalization;
+  },
+
   login: async () => {
     const { loginForm } = get();
     set({ loading: true, error: "" });
     try {
+      const identifier = String(
+        loginForm.identifier || loginForm.email || ""
+      ).trim();
       const payload = await loginUser({
-        email: loginForm.email,
+        identifier,
         password: loginForm.password,
       });
 
@@ -300,6 +389,8 @@ export const useAuth = create((set, get) => ({
         quota,
         isAuthenticated: true,
         authChecked: true,
+        hydrated: true,
+        serverOffline: false,
         loading: false,
         error: "",
       });
@@ -326,17 +417,36 @@ export const useAuth = create((set, get) => ({
         isAuthenticated: true,
         authChecked: true,
         hydrated: true,
+        serverOffline: false,
         loading: false,
       });
       setSessionMarker();
       return user;
-    } catch {
+    } catch (err) {
+      const isNetworkOffline =
+        !err?.response &&
+        (err?.code === "ERR_NETWORK" ||
+          err?.code === "ECONNABORTED" ||
+          err?.message === "Network Error" ||
+          /network|failed to fetch|connection refused|timeout/i.test(err?.message || ""));
+
+      if (isNetworkOffline) {
+        set({
+          authChecked: true,
+          hydrated: true,
+          serverOffline: true,
+          loading: false,
+        });
+        return null;
+      }
+
       set({
         user: null,
         quota: DEFAULT_QUOTA,
         isAuthenticated: false,
         authChecked: true,
         hydrated: true,
+        serverOffline: false,
         loading: false,
       });
       clearSessionMarker();
@@ -345,8 +455,8 @@ export const useAuth = create((set, get) => ({
   },
 
   hydrateSession: async () => {
-    if (get().hydrated && get().authChecked) return get().user;
-    if (get().hydrated) return get().user;
+    if (get().hydrated && get().authChecked && !get().serverOffline) return get().user;
+    if (get().hydrated && !get().serverOffline) return get().user;
     return get().fetchMe();
   },
 
@@ -354,6 +464,7 @@ export const useAuth = create((set, get) => ({
     set({
       loginForm: { ...defaultLoginForm },
       signupForm: { ...defaultSignupForm },
+      personalizationForm: { ...defaultPersonalization },
       verificationCode: [...defaultOtp],
       signupStep: "register",
       loginShowPass: false,
@@ -376,6 +487,14 @@ export const useAuth = create((set, get) => ({
       localStorage.removeItem("authToken");
     }
 
+    // Stop active document polling and purge cached PDF binaries/blob URLs
+    import("@/store/useDocumentStore")
+      .then(({ useDocumentStore }) => useDocumentStore.getState().stopPolling())
+      .catch(() => {});
+    import("@/lib/pdfBlobCache")
+      .then(({ clearPdfBlobCache }) => clearPdfBlobCache())
+      .catch(() => {});
+
     set({
       user: null,
       quota: DEFAULT_QUOTA,
@@ -384,6 +503,7 @@ export const useAuth = create((set, get) => ({
       hydrated: true,
       loginForm: { ...defaultLoginForm },
       signupForm: { ...defaultSignupForm },
+      personalizationForm: { ...defaultPersonalization },
       verificationCode: [...defaultOtp],
       signupStep: "register",
       loginShowPass: false,

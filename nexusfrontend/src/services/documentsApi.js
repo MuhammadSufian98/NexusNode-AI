@@ -53,12 +53,51 @@ export async function expandVectorTier(id, config = {}) {
 }
 
 /**
+ * Fetch document-specific suggested questions
+ * @param {string} id - Document ID
+ * @param {object} [config={}]
+ * @returns {Promise<any>}
+ */
+export async function fetchDocumentSuggestions(id, config = {}) {
+  return getRequest(`/api/rag/documents/${id}/suggestions`, {}, config);
+}
+
+/**
  * Get authenticated PDF streaming proxy URL for a document
  * @param {string} id - Document ID
  * @returns {string}
  */
 export function getDocumentPdfStreamUrl(id) {
   return `${API_BASE_URL}/api/rag/documents/${id}/preview-stream`;
+}
+
+/**
+ * Fetch saved document groups for multi-PDF querying
+ * @param {object} [config={}]
+ * @returns {Promise<any>}
+ */
+export async function fetchDocumentGroups(config = {}) {
+  return getRequest("/api/rag/groups", {}, config);
+}
+
+/**
+ * Create a new saved document group
+ * @param {{ name: string, documentIds: string[] }} payload
+ * @param {object} [config={}]
+ * @returns {Promise<any>}
+ */
+export async function createDocumentGroup(payload, config = {}) {
+  return postRequest("/api/rag/groups", payload, config);
+}
+
+/**
+ * Delete a saved document group
+ * @param {string} groupId
+ * @param {object} [config={}]
+ * @returns {Promise<any>}
+ */
+export async function deleteDocumentGroup(groupId, config = {}) {
+  return deleteRequest(`/api/rag/groups/${groupId}`, config);
 }
 
 // Aliases for compatibility
@@ -70,7 +109,11 @@ export const documentsApi = {
   uploadDocument,
   deleteDocument,
   expandVectorTier,
+  fetchDocumentSuggestions,
   getDocumentPdfStreamUrl,
+  fetchDocumentGroups,
+  createDocumentGroup,
+  deleteDocumentGroup,
 };
 
 export const ragApi = documentsApi;

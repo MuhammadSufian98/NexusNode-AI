@@ -33,6 +33,7 @@ import { profileApi } from "@/services/profileApi";
 import { useAuth } from "@/store/authStore";
 import NexusProfileCard from "@/components/dashboard/NexusProfileCard";
 import InfoTooltip from "@/components/ui/InfoTooltip";
+import ProfilePersonalizationModal from "@/components/dashboard/ProfilePersonalizationModal";
 
 export const PROFESSIONS = [
   {
@@ -99,9 +100,9 @@ export function ProfileView() {
     isVerified: true,
     clearance: "Lvl 4",
     metrics: {
-      indexedPdfs: 12,
-      vectorChunks: 1420,
-      conversations: 48,
+      indexedPdfs: 0,
+      vectorChunks: 0,
+      conversations: 0,
     },
     ragPreferences: {
       domainRole: "Student / Researcher",
@@ -127,6 +128,7 @@ export function ProfileView() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmittingPassword, setIsSubmittingPassword] = useState(false);
   const [passwordFeedback, setPasswordFeedback] = useState(null);
+  const [isPersonalizationOpen, setIsPersonalizationOpen] = useState(false);
 
   const fileInputRef = useRef(null);
 
@@ -168,9 +170,9 @@ export function ProfileView() {
             isVerified: Boolean(data.isVerified ?? authUser?.isVerified ?? true),
             clearance: data.clearance || prev.clearance,
             metrics: {
-              indexedPdfs: data.metrics?.indexedPdfs ?? 12,
-              vectorChunks: data.metrics?.vectorChunks ?? 1420,
-              conversations: data.metrics?.conversations ?? 48,
+              indexedPdfs: data.metrics?.indexedPdfs ?? 0,
+              vectorChunks: data.metrics?.vectorChunks ?? 0,
+              conversations: data.metrics?.conversations ?? 0,
             },
             ragPreferences: {
               domainRole:
@@ -919,8 +921,58 @@ export function ProfileView() {
               </div>
             </form>
           </div>
+
+          {/* 3. AI Personalization (Role, Field & Qualification) */}
+          <div className="rounded-2xl border border-border-subtle bg-surface p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle">
+              <div>
+                <h3 className="text-sm font-bold text-text-primary flex items-center gap-2">
+                  <GraduationCap size={16} className="text-accent" />
+                  <span>AI Personalization</span>
+                </h3>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Role, domain, and qualification used to calibrate RAG explanations.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPersonalizationOpen(true)}
+                className="px-3.5 py-2 rounded-xl bg-surface-elevated hover:bg-surface border border-border-subtle text-xs font-semibold text-text-primary transition-colors cursor-pointer shrink-0"
+              >
+                {authUser?.personalization?.isComplete
+                  ? "Edit Personalization"
+                  : "Complete Personalization"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 rounded-xl bg-surface-elevated border border-border-subtle">
+                <p className="font-mono text-[10px] uppercase text-text-muted">Role</p>
+                <p className="text-xs font-semibold text-text-primary mt-0.5 truncate">
+                  {authUser?.personalization?.role || "Not set"}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-elevated border border-border-subtle">
+                <p className="font-mono text-[10px] uppercase text-text-muted">Field</p>
+                <p className="text-xs font-semibold text-text-primary mt-0.5 truncate">
+                  {authUser?.personalization?.field || "Not set"}
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-surface-elevated border border-border-subtle">
+                <p className="font-mono text-[10px] uppercase text-text-muted">Qualification</p>
+                <p className="text-xs font-semibold text-text-primary mt-0.5 truncate">
+                  {authUser?.personalization?.qualification || "Not set"}
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
+
+      <ProfilePersonalizationModal
+        isOpen={isPersonalizationOpen}
+        onClose={() => setIsPersonalizationOpen(false)}
+      />
     </div>
   );
 }

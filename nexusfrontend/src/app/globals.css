@@ -2,6 +2,32 @@
 @custom-variant dark (&:where(.dark, .dark *));
 @import "katex/dist/katex.min.css";
 
+@property --border-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes border-rotate {
+  to {
+    --border-angle: 360deg;
+  }
+}
+
+.ai-glow-border {
+  --border-angle: 0deg;
+  background: conic-gradient(
+    from var(--border-angle),
+    rgba(201, 100, 66, 0.14) 0deg,
+    rgba(201, 100, 66, 0.42) 75deg,
+    rgba(245, 158, 11, 0.34) 135deg,
+    rgba(201, 100, 66, 0.12) 210deg,
+    rgba(201, 100, 66, 0.36) 300deg,
+    rgba(201, 100, 66, 0.14) 360deg
+  );
+  animation: border-rotate 6s linear infinite;
+}
+
 @theme inline {
   --color-canvas: var(--color-canvas);
   --color-sidebar: var(--color-sidebar);
