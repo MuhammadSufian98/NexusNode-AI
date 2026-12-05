@@ -29,6 +29,11 @@ import {
 import { useSettingsStore, useDocumentStore, useAuth } from "@/store";
 import { useThemeStore } from "@/store/themeStore";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import {
+  useCompanion,
+  COMPANION_AURAS,
+  COMPANION_PERSONALITIES,
+} from "@/components/companion";
 
 const TABS = [
   {
@@ -124,6 +129,16 @@ export function SettingsView() {
       : quota.documents?.percent ?? 0;
 
   const [activeTab, setActiveTab] = useState("neural");
+  const {
+    name: companionName,
+    config: companionConfig,
+    setPersonality: setCompanionPersonality,
+    setAura: setCompanionAura,
+    toggleIdleThoughts,
+    toggleHoverReactions,
+    setIsSleeping: setCompanionSleeping,
+    react: companionReact,
+  } = useCompanion();
   const [showApiKey, setShowApiKey] = useState(false);
   const [confirmPurgeText, setConfirmPurgeText] = useState("");
   const [showPurgePrompt, setShowPurgePrompt] = useState(false);
@@ -937,6 +952,132 @@ export function SettingsView() {
                       <option value="fr">Français (French)</option>
                       <option value="de">Deutsch (German)</option>
                     </select>
+                  </div>
+                </div>
+
+                {/* AI Companion (Nexo) Settings Card */}
+                <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-4">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Sparkles size={15} className="text-accent" />
+                      <div>
+                        <h3 className="text-xs font-bold text-text-primary">
+                          AI Companion ({companionName})
+                        </h3>
+                        <p className="text-[11px] text-text-muted">
+                          Customize your interactive 3D workspace companion
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCompanionSleeping(!companionConfig.isSleeping)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        !companionConfig.isSleeping
+                          ? "bg-accent text-white border-accent"
+                          : "bg-surface-elevated text-text-secondary border-border-subtle"
+                      }`}
+                    >
+                      {companionConfig.isSleeping ? "Sleeping (Off)" : "Active (On)"}
+                    </button>
+                  </div>
+
+                  {/* Aura Swatches */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-text-secondary block">
+                      Gel Aura
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {Object.values(COMPANION_AURAS).map((aura) => {
+                        const selected = companionConfig.skin === aura.id;
+                        return (
+                          <button
+                            key={aura.id}
+                            type="button"
+                            onClick={() => setCompanionAura(aura.id)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              selected
+                                ? "bg-accent-soft border-accent text-accent"
+                                : "bg-surface-elevated border-border-subtle text-text-secondary hover:text-text-primary"
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: aura.color }}
+                            />
+                            <span>{aura.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Personality Pills */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-text-secondary block">
+                      Personality
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {COMPANION_PERSONALITIES.map((p) => {
+                        const selected = companionConfig.personality === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setCompanionPersonality(p.id)}
+                            className={`py-1.5 px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                              selected
+                                ? "bg-accent-soft border-accent text-accent"
+                                : "bg-surface-elevated border-border-subtle text-text-secondary hover:text-text-primary"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Toggles + Replay Walkthrough */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={toggleIdleThoughts}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                          companionConfig.idleThoughtsEnabled
+                            ? "bg-accent-soft border-accent text-accent"
+                            : "bg-surface-elevated border-border-subtle text-text-muted"
+                        }`}
+                      >
+                        Idle Thoughts: {companionConfig.idleThoughtsEnabled ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleHoverReactions}
+                        className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer ${
+                          companionConfig.hoverReactionsEnabled
+                            ? "bg-accent-soft border-accent text-accent"
+                            : "bg-surface-elevated border-border-subtle text-text-muted"
+                        }`}
+                      >
+                        Hover Reactions: {companionConfig.hoverReactionsEnabled ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanionSleeping(false);
+                        companionReact({
+                          mood: "celebrating",
+                          text: "Let's take a quick tour! Drag me, hover items, or shake me to see stars.",
+                          durationMs: 4800,
+                        });
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-accent text-white text-[11px] font-semibold cursor-pointer hover:opacity-95 active:scale-[0.98] transition-transform"
+                    >
+                      Replay Interactive Walkthrough
+                    </button>
                   </div>
                 </div>
               </motion.div>

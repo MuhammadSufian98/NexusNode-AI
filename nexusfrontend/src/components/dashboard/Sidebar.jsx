@@ -153,6 +153,7 @@ function SidebarBody({
             <button
               key={item.key}
               type="button"
+              data-nexo-target={item.key === "studio" ? "study-studio" : undefined}
               onClick={() => {
                 onNavigate(item.key);
                 if (isMobile) setSidebarOpen(false);

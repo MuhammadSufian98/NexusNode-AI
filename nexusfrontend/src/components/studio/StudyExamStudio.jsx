@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { documentsApi } from "@/services/documentsApi";
+import { triggerNexoReaction } from "@/lib/nexoEvents";
 import {
   exportStudioToPdf,
   exportStudioMarkdown,
@@ -565,6 +566,10 @@ export default function StudyExamStudio({
         setIsFlipped(false);
         setQuizAnswers({});
         setQuizSeconds(0);
+        triggerNexoReaction({
+          mood: "celebrating",
+          message: "Fresh study deck ready! Want to export it as PDF?",
+        });
       } catch (err) {
         const msg = err?.message || "Failed to generate studio output.";
         setError(msg);

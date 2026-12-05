@@ -5,6 +5,7 @@ import { toast } from "react-hot-toast";
 import { chatApi } from "@/services/chatApi";
 import { useDocumentStore } from "./useDocumentStore";
 import { useAuth } from "./authStore";
+import { triggerNexoReaction } from "@/lib/nexoEvents";
 import {
   formatMessage,
   formatConversation,
@@ -455,6 +456,12 @@ export const useChatStore = create((set, get) => ({
           streamingMessageId: null,
         };
       });
+      if (sourceMeta.canWebFallback || sourceMeta.sourceType === "pdf_empty") {
+        triggerNexoReaction({
+          mood: "idle",
+          message: "Zero hallucinations—that topic isn't in your PDFs!",
+        });
+      }
     } catch (error) {
       if (error.name === "CanceledError" || error.name === "AbortError") {
         set((state) => ({

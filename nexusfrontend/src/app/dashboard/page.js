@@ -47,10 +47,17 @@ import {
   WorkspaceErrorBoundary,
 } from "@/components/ui/SystemStateScreen";
 import ProfilePersonalizationModal from "@/components/dashboard/ProfilePersonalizationModal";
+import { CompanionProvider } from "@/components/companion";
+import { NEXUS_COMPANION_LINES } from "./nexusCompanionLines";
 import dynamic from "next/dynamic";
 
 const StudyExamStudio = dynamic(
   () => import("@/components/studio/StudyExamStudio"),
+  { ssr: false }
+);
+
+const BlobCompanion = dynamic(
+  () => import("@/components/companion").then((m) => m.BlobCompanion),
   { ssr: false }
 );
 
@@ -281,7 +288,11 @@ export default function Dashboard() {
   }
 
   return (
-    <WorkspaceErrorBoundary>
+    <CompanionProvider
+      defaultName="Nexo"
+      dialogueOverrides={NEXUS_COMPANION_LINES}
+    >
+      <WorkspaceErrorBoundary>
       <div className="h-dvh w-screen bg-canvas p-2.5 sm:p-3.5 gap-3 flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
       <Toaster
         position="top-right"
@@ -788,7 +799,9 @@ export default function Dashboard() {
         isOpen={isPersonalizationModalOpen}
         onClose={() => setIsPersonalizationModalOpen(false)}
       />
+      <BlobCompanion />
       </div>
     </WorkspaceErrorBoundary>
+    </CompanionProvider>
   );
 }

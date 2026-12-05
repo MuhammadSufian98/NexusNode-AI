@@ -69,7 +69,7 @@ const DocumentKnowledgeTree = dynamic(
 );
 
 const ResearchCompanionPanel = dynamic(
-  () => import("@/components/companion/ResearchCompanionPanel"),
+  () => import("@/components/studio/ResearchCompanionPanel"),
   { ssr: false }
 );
 
@@ -1993,6 +1993,7 @@ export function ChatView() {
               </div>
               <button
                 type="button"
+                data-nexo-target="upload-pdf"
                 onClick={() => uploadInputRef.current?.click()}
                 className="p-1.5 bg-surface-elevated hover:bg-surface border border-border-subtle text-text-secondary hover:text-text-primary rounded-xl transition-all duration-150 cursor-pointer active:scale-[0.98]"
                 title="Upload Document"
@@ -2239,6 +2240,8 @@ export function ChatView() {
               <button
                 type="button"
                 key={doc.id || doc._id}
+                data-companion-pdf
+                data-companion-label={doc.name}
                 onClick={() => selectDocument(doc)}
                 className="w-full text-left p-2 rounded-xl border border-transparent hover:border-border-subtle hover:bg-surface-elevated transition-all duration-150 flex items-center justify-between group cursor-pointer active:scale-[0.98]"
               >
@@ -2579,6 +2582,7 @@ export function ChatView() {
                   <>
                     <button
                       type="button"
+                      data-nexo-target="structure-tree"
                       onClick={() => {
                         if (isTreeOpen) {
                           setIsTreeOpen(false);
@@ -2710,6 +2714,7 @@ export function ChatView() {
                   <>
                     <button
                       type="button"
+                      data-nexo-target="structure-tree"
                       onClick={() => {
                         if (isTreeOpen) {
                           setIsTreeOpen(false);

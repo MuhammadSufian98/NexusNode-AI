@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { toast } from "react-hot-toast";
 import { documentsApi } from "@/services/documentsApi";
+import { triggerNexoReaction } from "@/lib/nexoEvents";
 import { formatDocument, createInitialDocument } from "@/types/schemas";
 import { normalizeMathGlyphs } from "@/utils/chatUtils";
 
@@ -296,6 +297,11 @@ export const useDocumentStore = create((set, get) => ({
 
           if (formattedDoc.status === "ready") {
             toast.success(`"${formattedDoc.name}" indexed successfully!`);
+            triggerNexoReaction({
+              mood: "celebrating",
+              message: "Indexed & chunked locally! Try clicking Structure Tree.",
+              targetSelector: '[data-nexo-target="structure-tree"]',
+            });
           } else {
             get().triggerPolling();
           }
