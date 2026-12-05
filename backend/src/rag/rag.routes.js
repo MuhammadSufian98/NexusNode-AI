@@ -18,6 +18,7 @@ import {
   updateDocumentGroup,
   deleteDocumentGroup,
 } from "./documentGroups.controller.js";
+import { getDocumentTree } from "../documents/document.controller.js";
 
 const router = Router();
 
@@ -81,6 +82,7 @@ router.post("/documents/:id/expand-vector-tier", requireAuth, expandVectorTier);
 router.post("/search", requireAuth, searchLimiter, searchChunks);
 router.get("/documents", requireAuth, listDocuments);
 router.get("/documents/:id/suggestions", requireAuth, getDocumentSuggestions);
+router.get("/documents/:id/tree", requireAuth, getDocumentTree);
 // Page-specific Cloudinary image rasterization endpoint
 router.get("/documents/:id/page-preview", requireAuth, getDocumentPagePreview);
 // Neutral preview endpoint (does not end in .pdf to avoid IDM URL pattern matching)

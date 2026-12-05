@@ -40,6 +40,9 @@ import {
   Layers,
   Globe,
   ExternalLink,
+  Network,
+  Sparkles,
+  GraduationCap,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
@@ -57,6 +60,21 @@ import dynamic from "next/dynamic";
 
 const InlinePdfPreviewPane = dynamic(
   () => import("@/components/dashboard/InlinePdfPreviewPane"),
+  { ssr: false }
+);
+
+const DocumentKnowledgeTree = dynamic(
+  () => import("@/components/tree/DocumentKnowledgeTree"),
+  { ssr: false }
+);
+
+const ResearchCompanionPanel = dynamic(
+  () => import("@/components/companion/ResearchCompanionPanel"),
+  { ssr: false }
+);
+
+const StudyExamStudio = dynamic(
+  () => import("@/components/studio/StudyExamStudio"),
   { ssr: false }
 );
 
@@ -1212,6 +1230,7 @@ export function ChatView() {
   const quotaPopoverRef = useRef(null);
 
   const isWebMode = workspaceMode === "web";
+  const isStudioMode = workspaceMode === "studio";
 
   const activeWebConversation = useMemo(
     () =>
@@ -1273,6 +1292,8 @@ export function ChatView() {
   const isPreviewOpen = pdfPreview.isOpen;
   const activeCitation = pdfPreview.activeCitation;
   const [activeCitationList, setActiveCitationList] = useState([]);
+  const [isTreeOpen, setIsTreeOpen] = useState(false);
+  const [isCompanionOpen, setIsCompanionOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(50); // Initial 50%
   const [isLeftOverlayOpen, setIsLeftOverlayOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -1316,6 +1337,8 @@ export function ChatView() {
         selectedDocument?.id ||
         selectedDocument?._id ||
         null;
+      setIsTreeOpen(false);
+      setIsCompanionOpen(false);
       openCitationPreview({ ...citation, documentId: fallbackDocId });
       if (list && list.length > 0) {
         setActiveCitationList(list);
@@ -1864,7 +1887,7 @@ export function ChatView() {
     <div className="flex flex-col h-full min-h-0 bg-surface">
       {/* Workspace Mode Switcher: PDF Library vs Web Research */}
       <div className="px-3 pt-3 pb-2 border-b border-border-subtle shrink-0">
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-elevated border border-border-subtle">
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-elevated border border-border-subtle">
           <button
             type="button"
             onClick={() => {
@@ -1875,14 +1898,14 @@ export function ChatView() {
                 loadUserChatThreads(docId);
               }
             }}
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-              !isWebMode
+            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer ${
+              !isWebMode && !isStudioMode
                 ? "bg-surface text-text-primary shadow-2xs border border-border-subtle"
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            <FileText size={12} className={!isWebMode ? "text-accent" : ""} />
-            <span>PDF Vault</span>
+            <FileText size={11} className={!isWebMode && !isStudioMode ? "text-accent" : ""} />
+            <span className="truncate">PDF Vault</span>
           </button>
           <button
             type="button"
@@ -1902,14 +1925,23 @@ export function ChatView() {
                 ? "External web-grounded research"
                 : "Web Research is disabled on your current plan"
             }
-            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               isWebMode
                 ? "bg-surface text-accent shadow-2xs border border-accent/25"
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            <Globe size={12} className={isWebMode ? "text-accent" : ""} />
-            <span>Web Research</span>
+            <Globe size={11} className={isWebMode ? "text-accent" : ""} />
+            <span className="truncate">Web</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection("studio")}
+            className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer text-text-muted hover:text-text-primary"
+            title="Study & Exam Studio"
+          >
+            <GraduationCap size={12} />
+            <span className="truncate">Studio</span>
           </button>
         </div>
       </div>
@@ -2090,18 +2122,13 @@ export function ChatView() {
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      handleSelectCitation({
-                        documentId: selectedDocument.id || selectedDocument._id,
-                        fileName: selectedDocument.name,
-                        pageNumber: 1,
-                        pageCount: selectedDocument.pages || selectedDocument.totalPageCount,
-                        initialViewMode: "tree",
-                      })
-                    }
+                    onClick={() => {
+                      closeCitationPreview();
+                      setIsTreeOpen(true);
+                    }}
                     className="flex-1 py-1 px-2 rounded-lg bg-accent-soft hover:bg-accent/20 border border-accent/25 text-[10px] font-semibold text-accent transition-colors cursor-pointer text-center"
                   >
-                    Key Points Tree
+                    Structure Tree
                   </button>
                 </div>
               </div>
@@ -2322,7 +2349,9 @@ export function ChatView() {
     selectedDocument?.totalPageCount,
   ]);
 
-  const isSplitPreviewActive = Boolean(isPreviewOpen && activeCitation && isDesktop);
+  const isSplitPreviewActive = Boolean(
+    ((isPreviewOpen && activeCitation) || isTreeOpen || isCompanionOpen) && isDesktop
+  );
 
   return (
     <motion.div
@@ -2466,6 +2495,31 @@ export function ChatView() {
         ref={splitContainerRef}
         className="flex-1 flex h-full min-h-0 w-full overflow-hidden relative"
       >
+        {isStudioMode ? (
+          <div className="flex-1 h-full min-h-0 w-full overflow-hidden">
+            <StudyExamStudio
+              readyDocuments={readyDocuments}
+              user={user}
+              onJumpToPage={(pageNumber, docId) => {
+                const targetDoc =
+                  readyDocuments.find((d) => String(d.id || d._id) === String(docId)) ||
+                  selectedDocument ||
+                  readyDocuments[0];
+                if (targetDoc) {
+                  selectDocument(targetDoc);
+                }
+                setWorkspaceMode("pdf");
+                handleSelectCitation({
+                  documentId: docId || targetDoc?.id || targetDoc?._id,
+                  fileName: targetDoc?.name,
+                  pageNumber: pageNumber || 1,
+                  pageCount: targetDoc?.pages || targetDoc?.totalPageCount,
+                });
+              }}
+            />
+          </div>
+        ) : (
+          <>
         {/* ========================================================= */}
         {/* ZONE B: CHAT PANE (CURVED BENTO CARD)                     */}
         {/* ========================================================= */}
@@ -2520,6 +2574,52 @@ export function ChatView() {
                     <span className="truncate">{activeScopeLabel}</span>
                     <ChevronDown size={11} className="text-text-muted shrink-0" />
                   </button>
+                )}
+                {!isWebMode && selectedDocument && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isTreeOpen) {
+                          setIsTreeOpen(false);
+                        } else {
+                          closeCitationPreview();
+                          setIsCompanionOpen(false);
+                          setIsTreeOpen(true);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isTreeOpen
+                          ? "bg-[#D95D39]/12 border-[#D95D39]/40 text-[#D95D39]"
+                          : "bg-surface-elevated border-border-subtle text-text-primary"
+                      }`}
+                      title="Toggle Document Structure Tree"
+                    >
+                      <Network size={12} className={isTreeOpen ? "text-[#D95D39]" : "text-accent"} />
+                      <span className="hidden sm:inline">Structure Tree</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isCompanionOpen) {
+                          setIsCompanionOpen(false);
+                        } else {
+                          closeCitationPreview();
+                          setIsTreeOpen(false);
+                          setIsCompanionOpen(true);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                        isCompanionOpen
+                          ? "bg-[#D95D39] border-[#D95D39] text-white"
+                          : "bg-white border-[#E6E2DA] text-[#1C1917]"
+                      }`}
+                      title="Toggle AI Research Companion"
+                    >
+                      <Sparkles size={12} className={isCompanionOpen ? "text-white" : "text-[#D95D39]"} />
+                      <span className="hidden sm:inline">Companion</span>
+                    </button>
+                  </>
                 )}
                 {allowExport && messages.length > 0 && (
                   <ChatExportMenu
@@ -2605,19 +2705,67 @@ export function ChatView() {
                 </div>
               )}
 
-              {allowExport && messages.length > 0 && (
-                <ChatExportMenu
-                  documentName={
-                    isWebMode
-                      ? activeWebConversation?.title || "Web Research"
-                      : activeScopeLabel || selectedDocument?.name
-                  }
-                  messages={messages}
-                  label="Export Full Chat"
-                  align="right"
-                  direction="down"
-                />
-              )}
+              <div className="flex items-center gap-2">
+                {!isWebMode && selectedDocument && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isTreeOpen) {
+                          setIsTreeOpen(false);
+                        } else {
+                          closeCitationPreview();
+                          setIsCompanionOpen(false);
+                          setIsTreeOpen(true);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                        isTreeOpen
+                          ? "bg-[#D95D39]/12 border-[#D95D39]/40 text-[#D95D39]"
+                          : "bg-surface-elevated hover:bg-surface border-border-subtle hover:border-accent/40 text-text-primary"
+                      }`}
+                      title="Toggle Document Structure Tree"
+                    >
+                      <Network size={13} className={isTreeOpen ? "text-[#D95D39]" : "text-accent"} />
+                      <span>Structure Tree</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isCompanionOpen) {
+                          setIsCompanionOpen(false);
+                        } else {
+                          closeCitationPreview();
+                          setIsTreeOpen(false);
+                          setIsCompanionOpen(true);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
+                        isCompanionOpen
+                          ? "bg-[#D95D39] border-[#D95D39] text-white"
+                          : "bg-white hover:bg-[#F5F2EB] border-[#E6E2DA] text-[#1C1917]"
+                      }`}
+                      title="Toggle AI Research Companion"
+                    >
+                      <Sparkles size={13} className={isCompanionOpen ? "text-white" : "text-[#D95D39]"} />
+                      <span>Companion</span>
+                    </button>
+                  </>
+                )}
+                {allowExport && messages.length > 0 && (
+                  <ChatExportMenu
+                    documentName={
+                      isWebMode
+                        ? activeWebConversation?.title || "Web Research"
+                        : activeScopeLabel || selectedDocument?.name
+                    }
+                    messages={messages}
+                    label="Export Full Chat"
+                    align="right"
+                    direction="down"
+                  />
+                )}
+              </div>
             </div>
           )}
 
@@ -2819,9 +2967,9 @@ export function ChatView() {
         )}
 
         {/* ========================================================= */}
-        {/* ZONE D: CLEAN INLINE PDF PREVIEW SPLIT PANE               */}
+        {/* ZONE D: INLINE PDF PREVIEW OR DOCUMENT STRUCTURE TREE     */}
         {/* ========================================================= */}
-        {isPreviewOpen && (
+        {isPreviewOpen ? (
           <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden">
             <InlinePdfPreviewPane
               citation={activeCitation || fallbackCitation}
@@ -2830,6 +2978,55 @@ export function ChatView() {
               onClose={handleClosePreview}
             />
           </aside>
+        ) : isTreeOpen && selectedDocument ? (
+          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden">
+            <DocumentKnowledgeTree
+              documentId={selectedDocument?.id || selectedDocument?._id}
+              documentMeta={selectedDocument}
+              onAskAi={(query) => {
+                if (!query) return;
+                setIsTreeOpen(false);
+                handleSendPrompt(query);
+              }}
+              onJumpToPage={(pageNumber) => {
+                setIsTreeOpen(false);
+                handleSelectCitation({
+                  documentId: selectedDocument?.id || selectedDocument?._id,
+                  fileName: selectedDocument?.name,
+                  pageNumber: pageNumber || 1,
+                  pageCount:
+                    selectedDocument?.pages || selectedDocument?.totalPageCount,
+                });
+              }}
+              onClose={() => setIsTreeOpen(false)}
+            />
+          </aside>
+        ) : isCompanionOpen && selectedDocument ? (
+          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden">
+            <ResearchCompanionPanel
+              documentId={selectedDocument?.id || selectedDocument?._id}
+              documentMeta={selectedDocument}
+              user={user}
+              onAskAi={(query) => {
+                if (!query) return;
+                setIsCompanionOpen(false);
+                handleSendPrompt(query);
+              }}
+              onJumpToPage={(pageNumber) => {
+                setIsCompanionOpen(false);
+                handleSelectCitation({
+                  documentId: selectedDocument?.id || selectedDocument?._id,
+                  fileName: selectedDocument?.name,
+                  pageNumber: pageNumber || 1,
+                  pageCount:
+                    selectedDocument?.pages || selectedDocument?.totalPageCount,
+                });
+              }}
+              onClose={() => setIsCompanionOpen(false)}
+            />
+          </aside>
+        ) : null}
+          </>
         )}
       </div>
 

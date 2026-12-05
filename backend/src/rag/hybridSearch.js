@@ -165,6 +165,7 @@ export const hybridSearch = async ({
   limit = 12,
   topK,
   minSimilarity = 0.35,
+  pageRange = null,
 }) => {
   const effectiveLimit = topK || limit || 12;
 
@@ -192,6 +193,18 @@ export const hybridSearch = async ({
     baseFilter.documentId = validDocObjIds[0];
   } else if (validDocObjIds.length > 1) {
     baseFilter.documentId = { $in: validDocObjIds };
+  }
+
+  const hasPageRange =
+    pageRange &&
+    Number.isFinite(Number(pageRange.start)) &&
+    Number(pageRange.start) >= 1;
+  if (hasPageRange) {
+    const startPage = Number(pageRange.start);
+    const endPage = Number.isFinite(Number(pageRange.end))
+      ? Math.max(startPage, Number(pageRange.end))
+      : startPage;
+    baseFilter["metadata.pageNumber"] = { $gte: startPage, $lte: endPage };
   }
 
   // 1. Fetch relevant chunks from MongoDB
@@ -349,7 +362,7 @@ export const hybridSearch = async ({
   }
 
   // 5. Build Final Sorted Results
-  const fusedResults = Array.from(chunkMap.values())
+  let fusedResults = Array.from(chunkMap.values())
     .sort((a, b) => b.rrfScore - a.rrfScore)
     .map((entry) => {
       // Ensure embedding array is omitted from downstream chat context to save memory/tokens
@@ -358,9 +371,10 @@ export const hybridSearch = async ({
         entry.vectorScore > 0
           ? Number(entry.vectorScore.toFixed(4))
           : Number(Math.min(0.99, entry.rrfScore * 60).toFixed(4));
-      const score = entry.metadataBoosted
-        ? Number(Math.max(baseScore, 0.85).toFixed(4))
-        : baseScore;
+      const score =
+        entry.metadataBoosted || hasPageRange
+          ? Number(Math.max(baseScore, 0.85).toFixed(4))
+          : baseScore;
 
       return {
         ...cleanChunk,
@@ -368,6 +382,21 @@ export const hybridSearch = async ({
         score,
       };
     });
+
+  // If pageRange is scoped and RRF yielded fewer than limit chunks, fill directly from the page range
+  if (hasPageRange && fusedResults.length < effectiveLimit) {
+    const seenIds = new Set(fusedResults.map((c) => c._id.toString()));
+    for (const chunk of allChunks) {
+      if (fusedResults.length >= effectiveLimit) break;
+      if (seenIds.has(chunk._id.toString())) continue;
+      const { embedding, ...cleanChunk } = chunk;
+      fusedResults.push({
+        ...cleanChunk,
+        rrfScore: 0.015,
+        score: 0.85,
+      });
+    }
+  }
 
   const finalTop = fusedResults.slice(0, effectiveLimit);
 

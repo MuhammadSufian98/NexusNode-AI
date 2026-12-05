@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 
-export const VALID_PAGES = ["overview", "chat", "documents", "profile", "settings"];
+export const VALID_PAGES = ["overview", "chat", "studio", "documents", "profile", "settings"];
 
 // Deterministic initial page for SSR/client hydration parity; syncFromUrl() updates on mount.
 const initialPage = "chat";

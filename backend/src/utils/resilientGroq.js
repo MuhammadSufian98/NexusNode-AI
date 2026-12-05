@@ -1,13 +1,24 @@
-// Default verified fallback Groq production chat models
+// Default verified fallback Groq production chat models (December 2026)
 export const DEFAULT_GROQ_MODELS = [
-  "openai/gpt-oss-120b",
   "openai/gpt-oss-20b",
+  "openai/gpt-oss-120b",
+  "qwen/qwen3.8-27b",
 ];
+
+const RETIRED_GROQ_MODELS = new Set([
+  "llama-3.3-70b-versatile",
+  "llama-3.1-8b-instant",
+  "mixtral-8x7b-32768",
+  "gemma2-9b-it",
+]);
 
 const GROQ_REQUEST_TIMEOUT_MS = Number(process.env.GROQ_TIMEOUT_MS) || 30000;
 const TRANSIENT_MAX_RETRIES = 2;
+const LIVE_MODELS_CACHE_TTL_MS = 60 * 60 * 1000; // 60 minutes
 
 let cachedWorkingModel = null;
+const deadModels = new Set(RETIRED_GROQ_MODELS);
+let liveModelsCache = { models: null, fetchedAt: 0 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -40,13 +51,17 @@ const isModelCompatibilityError = (error) => {
   );
 };
 
-const isTransientRateOrServerError = (error) => {
+const isRateLimitError = (error) => {
+  const status = Number(error?.status || error?.statusCode || error?.error?.status || 0);
+  const code = String(error?.error?.code || error?.code || "").toLowerCase();
+  return status === 429 || code === "rate_limit_exceeded";
+};
+
+const isTransientServerOrNetworkError = (error) => {
   const status = Number(error?.status || error?.statusCode || error?.error?.status || 0);
   const code = String(error?.error?.code || error?.code || "").toLowerCase();
   return (
-    status === 429 ||
     (status >= 500 && status < 600) ||
-    code === "rate_limit_exceeded" ||
     code === "etimedout" ||
     code === "econnreset" ||
     error?.name === "APIConnectionTimeoutError" ||
@@ -56,26 +71,34 @@ const isTransientRateOrServerError = (error) => {
 
 /**
  * Parses and returns the ordered Groq model fallback hierarchy from environment,
- * defaulting to verified production models if unspecified.
+ * filtering out dead/retired models and defaulting to active December 2026 models.
  */
 export const getGroqModelCascade = () => {
   if (process.env.GROQ_MODELS) {
     const parsed = process.env.GROQ_MODELS.split(",")
       .map((m) => m.trim())
-      .filter(Boolean);
+      .filter((m) => m && !deadModels.has(m));
     if (parsed.length > 0) {
       return parsed;
     }
   }
-  return [...DEFAULT_GROQ_MODELS];
+  return DEFAULT_GROQ_MODELS.filter((m) => !deadModels.has(m));
 };
 
 /**
  * Dynamically queries Groq API for currently active chat completion models.
- * Filters out non-chat, audio, embedding, and terms-gated models.
- * Returns an ordered array of valid candidate model IDs.
+ * Results are cached for 60 minutes. Excludes whisper, safeguard, prompt-guard,
+ * audio, embedding, and vision models.
  */
 export async function getLiveAvailableModels(groqClient) {
+  const now = Date.now();
+  if (
+    Array.isArray(liveModelsCache.models) &&
+    now - liveModelsCache.fetchedAt < LIVE_MODELS_CACHE_TTL_MS
+  ) {
+    return liveModelsCache.models.filter((id) => !deadModels.has(id));
+  }
+
   try {
     const response = await groqClient.models.list({
       timeout: GROQ_REQUEST_TIMEOUT_MS,
@@ -85,8 +108,11 @@ export async function getLiveAvailableModels(groqClient) {
     const nonGatedChatModels = models.filter((m) => {
       if (m.active === false) return false;
       const id = String(m.id || "").toLowerCase();
+      if (deadModels.has(m.id) || deadModels.has(id)) return false;
       return (
         !id.includes("whisper") &&
+        !id.includes("safeguard") &&
+        !id.includes("prompt-guard") &&
         !id.includes("guard") &&
         !id.includes("orpheus") &&
         !id.includes("embed") &&
@@ -94,56 +120,38 @@ export async function getLiveAvailableModels(groqClient) {
       );
     });
 
-    if (nonGatedChatModels.length === 0) return [];
-
-    const primaryCandidates = nonGatedChatModels.filter((m) => {
-      const id = String(m.id || "").toLowerCase();
-      const owner = String(m.owned_by || "").toLowerCase();
-
-      const isAllowedOwner =
-        owner.includes("meta-llama") ||
-        owner.includes("meta") ||
-        owner.includes("mistralai") ||
-        owner.includes("mistral") ||
-        owner.includes("google") ||
-        id.startsWith("meta-llama/") ||
-        id.startsWith("mistralai/") ||
-        id.startsWith("google/");
-
-      const hasChatTag = /(-versatile|-instant|-it|-instruct)$/i.test(m.id);
-      return isAllowedOwner && hasChatTag;
-    });
-
-    if (primaryCandidates.length > 0) {
-      console.log(
-        `[Groq Auto-Discovery] Found primary chat candidates: ${primaryCandidates.map((m) => m.id).join(", ")}`,
-      );
+    if (nonGatedChatModels.length === 0) {
+      liveModelsCache = { models: [], fetchedAt: now };
+      return [];
     }
 
-    const secondaryCandidates = nonGatedChatModels
+    const sortedCandidates = nonGatedChatModels
       .filter((m) => {
         const id = String(m.id || "").toLowerCase();
         return (
           id.includes("gpt-oss") ||
-          id.includes("llama") ||
           id.includes("qwen") ||
+          id.includes("llama") ||
           id.includes("allam")
         );
       })
       .sort((a, b) => {
-        if (a.id.includes("120b")) return -1;
-        if (b.id.includes("120b")) return 1;
         if (a.id.includes("20b")) return -1;
         if (b.id.includes("20b")) return 1;
+        if (a.id.includes("120b")) return -1;
+        if (b.id.includes("120b")) return 1;
         return 0;
       });
 
-    return Array.from(
+    const ids = Array.from(
       new Set([
-        ...primaryCandidates.map((m) => m.id),
-        ...secondaryCandidates.map((m) => m.id),
+        ...sortedCandidates.map((m) => m.id),
+        ...nonGatedChatModels.map((m) => m.id),
       ]),
     );
+
+    liveModelsCache = { models: ids, fetchedAt: now };
+    return ids;
   } catch (err) {
     console.error("[Groq Auto-Discovery] Failed to query live models:", err.message);
     return [];
@@ -159,8 +167,8 @@ export async function getLiveAvailableModel(groqClient) {
 }
 
 /**
- * Executes a single model call with bounded exponential backoff on 429 / 5xx transient errors
- * and an explicit request timeout.
+ * Executes a single model call. Immediately throws on 429 (for instant <200ms failover)
+ * and 400/404 compatibility errors, retrying only transient 5xx/network errors.
  */
 async function callModelWithRetry(groqClient, executionParams, model, label) {
   let attempt = 0;
@@ -174,9 +182,12 @@ async function callModelWithRetry(groqClient, executionParams, model, label) {
         { timeout: GROQ_REQUEST_TIMEOUT_MS },
       );
     } catch (error) {
-      if (isTransientRateOrServerError(error) && attempt < TRANSIENT_MAX_RETRIES) {
+      if (isRateLimitError(error) || isModelCompatibilityError(error)) {
+        throw error;
+      }
+      if (isTransientServerOrNetworkError(error) && attempt < TRANSIENT_MAX_RETRIES) {
         attempt += 1;
-        const backoffMs = 400 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 200);
+        const backoffMs = 300 * Math.pow(2, attempt - 1);
         console.warn(
           `[${label}] Transient error (${error?.status || error?.code || "timeout"}) on '${model}'. Retrying in ${backoffMs}ms (attempt ${attempt}/${TRANSIENT_MAX_RETRIES})...`,
         );
@@ -188,9 +199,20 @@ async function callModelWithRetry(groqClient, executionParams, model, label) {
   }
 }
 
+function markModelDead(modelId, label, error) {
+  deadModels.add(modelId);
+  if (cachedWorkingModel === modelId) {
+    cachedWorkingModel = null;
+  }
+  console.warn(
+    `[${label}] Permanently removed unsupported/decommissioned model '${modelId}' (${error?.error?.code || error?.status || "400/404"}).`,
+  );
+}
+
 /**
  * Shared resilient execution engine for both unary completions and SSE streams.
- * Handles explicit timeouts, 429/5xx exponential backoff retries, and model fallback cascades.
+ * Handles explicit timeouts, instant 429 failover, permanent 400/404 model pruning,
+ * and 60-minute cached live catalog discovery.
  */
 async function executeWithResilience(groqClient, params, isStream) {
   const label = isStream ? "Groq Resilience Stream" : "Groq Resilience";
@@ -204,7 +226,11 @@ async function executeWithResilience(groqClient, params, isStream) {
 
   const configuredCascade = getGroqModelCascade();
   const candidates = Array.from(
-    new Set([cachedWorkingModel, params.model, ...configuredCascade].filter(Boolean)),
+    new Set(
+      [params.model, cachedWorkingModel, ...configuredCascade].filter(
+        (m) => m && !deadModels.has(m),
+      ),
+    ),
   );
 
   let lastError = null;
@@ -225,9 +251,13 @@ async function executeWithResilience(groqClient, params, isStream) {
       return result;
     } catch (error) {
       lastError = error;
-      if (isModelCompatibilityError(error) || isTransientRateOrServerError(error)) {
+      if (isModelCompatibilityError(error)) {
+        markModelDead(candidateModel, label, error);
+        continue;
+      }
+      if (isRateLimitError(error) || isTransientServerOrNetworkError(error)) {
         console.warn(
-          `[${label}] Model '${candidateModel}' failed (${error?.error?.code || error?.status || "error"}). Attempting fallback...`,
+          `[${label}] Model '${candidateModel}' hit ${error?.status || error?.code || "limit"}; failing over immediately...`,
         );
         continue;
       }
@@ -235,11 +265,11 @@ async function executeWithResilience(groqClient, params, isStream) {
     }
   }
 
-  console.warn(`[${label}] All static fallbacks failed. Querying Groq Live Catalog...`);
+  console.warn(`[${label}] Static cascade exhausted. Checking cached Groq Live Catalog...`);
   const liveModels = await getLiveAvailableModels(groqClient);
 
   for (const liveModel of liveModels) {
-    if (candidates.includes(liveModel)) continue;
+    if (candidates.includes(liveModel) || deadModels.has(liveModel)) continue;
     try {
       const tokenLimit = liveModel.includes("qwen")
         ? Math.min(executionParams.max_tokens, 1000)
@@ -257,9 +287,13 @@ async function executeWithResilience(groqClient, params, isStream) {
       return result;
     } catch (liveErr) {
       lastError = liveErr;
-      console.warn(
-        `[${label}] Live candidate '${liveModel}' failed (${liveErr?.error?.message || liveErr?.message || "error"}). Trying next...`,
-      );
+      if (isModelCompatibilityError(liveErr)) {
+        markModelDead(liveModel, label, liveErr);
+      } else {
+        console.warn(
+          `[${label}] Live candidate '${liveModel}' failed (${liveErr?.error?.message || liveErr?.message || "error"}). Trying next...`,
+        );
+      }
     }
   }
 

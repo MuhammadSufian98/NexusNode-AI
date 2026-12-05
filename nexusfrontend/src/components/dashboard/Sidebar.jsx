@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   FileText,
+  GraduationCap,
   User,
   LogOut,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 const sidebarItems = [
   { key: "overview", icon: LayoutDashboard, label: "Overview" },
   { key: "chat", icon: MessageSquare, label: "AI Chat" },
+  { key: "studio", icon: GraduationCap, label: "Study Studio" },
   { key: "documents", icon: FileText, label: "My Documents" },
 ];
 

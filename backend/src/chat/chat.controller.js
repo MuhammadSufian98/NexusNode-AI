@@ -124,9 +124,15 @@ export const buildSystemPromptWithXML = (
     (optionsOrPrefs?.domainRole || optionsOrPrefs?.responseStyle ? optionsOrPrefs : {});
   const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
 
+  const nodeContext = optionsOrPrefs?.nodeContext || null;
+  const focusedSectionBanner =
+    nodeContext && (nodeContext.topic || nodeContext.pageStart != null)
+      ? `Focused Section: "${escapeXmlAttr(nodeContext.topic || "Selected Section")}" (Pages ${Number(nodeContext.pageStart || 1)}–${Number(nodeContext.pageEnd || nodeContext.pageStart || 1)})\n`
+      : "";
+
   const contextBlocks =
     results.length > 0
-      ? `<context>\n${results
+      ? `${focusedSectionBanner}<context>\n${results
           .map((chunk, i) => {
             const chunkDocId = chunk.documentId ? chunk.documentId.toString() : "";
             const resolvedDoc =
@@ -144,7 +150,7 @@ export const buildSystemPromptWithXML = (
             return `  <source index="${i + 1}" documentId="${docIdAttr}" documentName="${file}" file="${file}" page="${page}">\n${maskedText}\n  </source>`;
           })
           .join("\n")}\n</context>`
-      : "<context>\n  <!-- No relevant context found in document -->\n</context>";
+      : `${focusedSectionBanner}<context>\n  <!-- No relevant context found in document -->\n</context>`;
 
   const preferencesBlock = buildUserPreferencesBlock(ragPreferences);
   const personalization = optionsOrPrefs?.personalization;
@@ -962,7 +968,29 @@ export const handleChatStream = async (req, res) => {
     originDocumentName,
     targetWebConversationId,
     originMessageId,
+    pageRange,
+    nodeContext,
   } = req.body;
+  const effectivePageRange =
+    pageRange && Number.isFinite(Number(pageRange.start))
+      ? {
+          start: Number(pageRange.start),
+          end: Number(pageRange.end ?? pageRange.start),
+        }
+      : nodeContext && Number.isFinite(Number(nodeContext.pageStart))
+        ? {
+            start: Number(nodeContext.pageStart),
+            end: Number(nodeContext.pageEnd ?? nodeContext.pageStart),
+          }
+        : null;
+  const effectiveNodeContext =
+    nodeContext || effectivePageRange
+      ? {
+          topic: nodeContext?.topic || nodeContext?.title || "Selected Section",
+          pageStart: effectivePageRange?.start ?? nodeContext?.pageStart ?? 1,
+          pageEnd: effectivePageRange?.end ?? nodeContext?.pageEnd ?? effectivePageRange?.start ?? 1,
+        }
+      : null;
   const rawInput = message || content || prompt;
   const rawQuery = typeof rawInput === "string" ? rawInput.trim() : "";
   const targetConvId = conversationId || sessionId;
@@ -1341,6 +1369,7 @@ export const handleChatStream = async (req, res) => {
         queryVector,
         limit: 12,
         minSimilarity: 0.45,
+        pageRange: effectivePageRange,
       });
 
       const MIN_CONFIDENCE_SCORE =
@@ -1452,6 +1481,7 @@ export const handleChatStream = async (req, res) => {
       systemPrompt = buildSystemPromptWithXML(results, docMap, {
         ragPreferences,
         personalization: userRecord?.personalization,
+        nodeContext: effectiveNodeContext,
       });
 
       res.write(`data: ${JSON.stringify({

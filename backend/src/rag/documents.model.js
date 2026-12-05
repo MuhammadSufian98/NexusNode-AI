@@ -84,6 +84,14 @@ const documentSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    topicTree: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    companionBrief: {
+      type: mongoose.Schema.Types.Mixed,
+      default: {},
+    },
     uploadedAt: {
       type: Date,
       default: Date.now,
