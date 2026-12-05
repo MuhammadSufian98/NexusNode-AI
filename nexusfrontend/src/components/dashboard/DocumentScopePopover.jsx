@@ -31,6 +31,8 @@ function DocumentScopePopoverInner({
   onSelectGroup,
   onCreateGroup,
   onDeleteGroup,
+  allowMultiPdfGroups = true,
+  maxDocumentGroups = null,
   direction = "down",
   align = "left",
 }) {
@@ -122,6 +124,12 @@ function DocumentScopePopoverInner({
       : "top-full mt-2";
   const alignClasses = align === "right" ? "right-0" : "left-0";
 
+  const isGroupLimitReached =
+    typeof maxDocumentGroups === "number" &&
+    maxDocumentGroups > 0 &&
+    documentGroups.length >= maxDocumentGroups;
+  const canCreateGroup = allowMultiPdfGroups && !isGroupLimitReached;
+
   return (
     <div
       ref={popoverRef}
@@ -152,18 +160,33 @@ function DocumentScopePopoverInner({
           <div className="flex items-center justify-between">
             <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-muted">
               Saved Groups
+              {typeof maxDocumentGroups === "number" && maxDocumentGroups > 0
+                ? ` (${documentGroups.length}/${maxDocumentGroups})`
+                : ""}
             </span>
-            <button
-              type="button"
-              onClick={() => setIsCreatingGroup((prev) => !prev)}
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:opacity-85 cursor-pointer"
-            >
-              <Plus size={12} />
-              <span>{isCreatingGroup ? "Cancel" : "New Group"}</span>
-            </button>
+            {allowMultiPdfGroups ? (
+              <button
+                type="button"
+                disabled={!isCreatingGroup && isGroupLimitReached}
+                onClick={() => setIsCreatingGroup((prev) => !prev)}
+                title={
+                  isGroupLimitReached
+                    ? `Group limit reached (${documentGroups.length}/${maxDocumentGroups})`
+                    : "Create a new document group"
+                }
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:opacity-85 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Plus size={12} />
+                <span>{isCreatingGroup ? "Cancel" : "New Group"}</span>
+              </button>
+            ) : (
+              <span className="font-mono text-[9px] text-text-muted">
+                Plan locked
+              </span>
+            )}
           </div>
 
-          {isCreatingGroup && (
+          {isCreatingGroup && canCreateGroup && (
             <form
               onSubmit={handleSaveGroup}
               className="p-2.5 rounded-xl bg-surface-elevated border border-border-subtle space-y-2"

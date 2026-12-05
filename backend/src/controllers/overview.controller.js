@@ -3,6 +3,7 @@ import Document from "../rag/documents.model.js";
 import DocumentChunk from "../rag/documentChunks.model.js";
 import Conversation from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
+import User, { getUserQuotaStatus } from "../auth/auth.model.js";
 
 const formatBytes = (bytes, decimals = 1) => {
   if (!bytes || bytes === 0) return "0 KB";
@@ -17,8 +18,11 @@ export const getOverviewStats = async (req, res) => {
   try {
     const userId = new mongoose.Types.ObjectId(req.user._id);
 
-    // 1. Fetch user documents, total chunks, and conversations in parallel
-    const [documents, totalPassages, conversations] = await Promise.all([
+    // 1. Fetch user, documents, total chunks, and conversations in parallel
+    const [user, documents, totalPassages, conversations] = await Promise.all([
+      User.findById(userId)
+        .select("plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage")
+        .lean(),
       Document.find({ userId })
         .select(
           "_id fileName name fileSize pages totalPageCount indexedPageCount status uploadedAt createdAt",
@@ -31,6 +35,7 @@ export const getOverviewStats = async (req, res) => {
         .sort({ updatedAt: -1, createdAt: -1 })
         .lean(),
     ]);
+    const quota = user ? await getUserQuotaStatus(user) : null;
 
     // 2. Document Metrics
     const totalDocuments = documents.length;
@@ -148,6 +153,11 @@ export const getOverviewStats = async (req, res) => {
       recentConversations,
       totalStorageFormatted: formatBytes(totalBytes),
       resumeSession,
+      planTier: user?.planTier || "standard",
+      limits: user?.limits || {},
+      features: user?.features || {},
+      tokensUsedToday: quota?.tokensUsedToday ?? Number(user?.tokensUsedToday || 0),
+      webSearchesUsedToday: quota?.webSearchesUsedToday ?? Number(user?.webSearchesUsedToday || 0),
     };
 
     return res.status(200).json({

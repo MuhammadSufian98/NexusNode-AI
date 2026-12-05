@@ -15,7 +15,7 @@ const conversationSchema = new mongoose.Schema(
     documentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Document",
-      required: true,
+      required: false,
       index: true,
     },
     documentIds: {
@@ -26,6 +26,30 @@ const conversationSchema = new mongoose.Schema(
         },
       ],
       default: [],
+    },
+    conversationType: {
+      type: String,
+      enum: ["pdf", "web"],
+      default: "pdf",
+      index: true,
+    },
+    originConversationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Conversation",
+      default: null,
+    },
+    originDocumentId: {
+      type: String,
+      default: null,
+    },
+    originDocumentName: {
+      type: String,
+      default: "",
+    },
+    linkedWebConversationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Conversation",
+      default: null,
     },
     title: {
       type: String,

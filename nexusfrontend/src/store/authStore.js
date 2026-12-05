@@ -53,22 +53,23 @@ const clearSessionMarker = () => {
 };
 
 export const DEFAULT_QUOTA = {
-  plan: "Standard Plan",
-  resetDate: "Dec 1, 2026",
+  plan: "",
+  planTier: "free",
+  resetDate: "Daily",
   tokens: {
-    used: 42500,
-    limit: 100000,
-    percent: 43,
+    used: 0,
+    limit: 0,
+    percent: 0,
   },
   storage: {
-    usedMB: 18.4,
-    limitMB: 50.0,
-    percent: 37,
+    usedMB: 0,
+    limitMB: 0,
+    percent: 0,
   },
   documents: {
-    used: 6,
-    limit: 20,
-    percent: 30,
+    used: 0,
+    limit: 0,
+    percent: 0,
   },
 };
 
@@ -87,9 +88,11 @@ export function normalizeQuota(rawQuota, prevQuota = DEFAULT_QUOTA) {
     rawQuota.totalTokens ??
     rawQuota.total_tokens ??
     prevQuota.tokens.limit;
+  const numericTokensUsed = Number(tokensUsed) || 0;
+  const numericTokensLimit = Number(tokensLimit) || 0;
   const tokensPercent =
-    tokensLimit > 0
-      ? Math.min(100, Math.round((Number(tokensUsed) / Number(tokensLimit)) * 100))
+    numericTokensLimit > 0
+      ? Math.min(100, Math.round((numericTokensUsed / numericTokensLimit) * 100))
       : 0;
 
   const storageUsedMB =
@@ -104,12 +107,11 @@ export function normalizeQuota(rawQuota, prevQuota = DEFAULT_QUOTA) {
     rawQuota.storageLimitMB ??
     rawQuota.storageLimit ??
     prevQuota.storage.limitMB;
+  const numericStorageUsed = Number(Number(storageUsedMB).toFixed(1)) || 0;
+  const numericStorageLimit = Number(Number(storageLimitMB).toFixed(1)) || 0;
   const storagePercent =
-    storageLimitMB > 0
-      ? Math.min(
-          100,
-          Math.round((Number(storageUsedMB) / Number(storageLimitMB)) * 100)
-        )
+    numericStorageLimit > 0
+      ? Math.min(100, Math.round((numericStorageUsed / numericStorageLimit) * 100))
       : 0;
 
   const docsUsed =
@@ -123,36 +125,91 @@ export function normalizeQuota(rawQuota, prevQuota = DEFAULT_QUOTA) {
     rawQuota.documents?.total ??
     rawQuota.docsLimit ??
     prevQuota.documents.limit;
+  const numericDocsUsed = Number(docsUsed) || 0;
+  const numericDocsLimit = Number(docsLimit) || 0;
   const docsPercent =
-    docsLimit > 0
-      ? Math.min(100, Math.round((Number(docsUsed) / Number(docsLimit)) * 100))
+    numericDocsLimit > 0
+      ? Math.min(100, Math.round((numericDocsUsed / numericDocsLimit) * 100))
       : 0;
 
+  const planTier =
+    rawQuota.planTier ||
+    rawQuota.tier ||
+    rawQuota.plan_tier ||
+    prevQuota.planTier ||
+    "free";
+
   return {
-    plan:
-      rawQuota.plan ||
-      rawQuota.planTier ||
-      rawQuota.tier ||
-      rawQuota.plan_tier ||
-      prevQuota.plan,
+    plan: rawQuota.plan || planTier || prevQuota.plan,
+    planTier,
     resetDate:
       rawQuota.resetDate ||
       rawQuota.resetsAt ||
       rawQuota.reset_date ||
       prevQuota.resetDate,
     tokens: {
-      used: Number(tokensUsed) || 0,
-      limit: Number(tokensLimit) || 100000,
+      used: numericTokensUsed,
+      limit: numericTokensLimit,
       percent: tokensPercent,
     },
     storage: {
-      usedMB: Number(Number(storageUsedMB).toFixed(1)) || 0,
-      limitMB: Number(Number(storageLimitMB).toFixed(1)) || 50,
+      usedMB: numericStorageUsed,
+      limitMB: numericStorageLimit,
       percent: storagePercent,
     },
     documents: {
-      used: Number(docsUsed) || 0,
-      limit: Number(docsLimit) || 20,
+      used: numericDocsUsed,
+      limit: numericDocsLimit,
+      percent: docsPercent,
+    },
+  };
+}
+
+export function normalizeQuotaFromUser(rawUser, prevQuota = DEFAULT_QUOTA) {
+  if (!rawUser || typeof rawUser !== "object") return prevQuota;
+  const baseQuota = normalizeQuota(rawUser.quota, prevQuota);
+  const limits = rawUser.limits || {};
+  const planTier = rawUser.planTier || baseQuota.planTier || "free";
+
+  const tokensUsed =
+    rawUser.tokensUsedToday ??
+    rawUser.quota?.tokens?.used ??
+    rawUser.quota?.tokensUsed ??
+    baseQuota.tokens.used;
+  const tokensLimit =
+    limits.dailyTokenLimit ??
+    rawUser.quota?.tokens?.limit ??
+    rawUser.quota?.tokensLimit ??
+    baseQuota.tokens.limit;
+  const numericTokensUsed = Number(tokensUsed) || 0;
+  const numericTokensLimit = Number(tokensLimit) || 0;
+  const tokensPercent =
+    planTier === "unlimited" || numericTokensLimit <= 0
+      ? 0
+      : Math.min(100, Math.round((numericTokensUsed / numericTokensLimit) * 100));
+
+  const docsLimit =
+    limits.maxDocuments ??
+    rawUser.quota?.documents?.limit ??
+    baseQuota.documents.limit;
+  const numericDocsLimit = Number(docsLimit) || 0;
+  const docsPercent =
+    numericDocsLimit > 0
+      ? Math.min(100, Math.round((baseQuota.documents.used / numericDocsLimit) * 100))
+      : 0;
+
+  return {
+    ...baseQuota,
+    plan: rawUser.quota?.plan || `${planTier.charAt(0).toUpperCase()}${planTier.slice(1)} Plan`,
+    planTier,
+    tokens: {
+      used: numericTokensUsed,
+      limit: numericTokensLimit,
+      percent: tokensPercent,
+    },
+    documents: {
+      used: baseQuota.documents.used,
+      limit: numericDocsLimit,
       percent: docsPercent,
     },
   };
@@ -301,7 +358,7 @@ export const useAuth = create((set, get) => ({
       }
 
       const loginUserObj = loginPayload?.user || null;
-      const quota = normalizeQuota(loginUserObj?.quota, get().quota);
+      const quota = normalizeQuotaFromUser(loginUserObj, get().quota);
       const user = loginUserObj
         ? {
             ...loginUserObj,
@@ -381,7 +438,7 @@ export const useAuth = create((set, get) => ({
       }
 
       const rawUser = payload?.user || null;
-      const quota = normalizeQuota(rawUser?.quota, get().quota);
+      const quota = normalizeQuotaFromUser(rawUser, get().quota);
       const user = rawUser ? { ...rawUser, quota } : null;
 
       set({
@@ -408,7 +465,7 @@ export const useAuth = create((set, get) => ({
     set({ loading: true, error: "" });
     try {
       const rawUser = await getCurrentUser();
-      const quota = normalizeQuota(rawUser?.quota, get().quota);
+      const quota = normalizeQuotaFromUser(rawUser, get().quota);
       const user = rawUser ? { ...rawUser, quota } : null;
 
       set({

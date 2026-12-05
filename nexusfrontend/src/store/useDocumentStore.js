@@ -530,10 +530,11 @@ export const useDocumentStore = create((set, get) => ({
     }
   },
 
-  // 6. Fetch & cache document-specific suggested questions once per documentId
-  fetchSuggestedQuestions: async (id) => {
+  // 6. Fetch & refresh document-specific suggested questions when a document is opened
+  fetchSuggestedQuestions: async (id, force = false) => {
     const docId = id ? String(id) : "";
-    if (!docId || fetchedSuggestionsCache.has(docId)) return null;
+    if (!docId) return null;
+    if (!force && fetchedSuggestionsCache.has(docId)) return null;
     fetchedSuggestionsCache.add(docId);
 
     try {
@@ -567,6 +568,7 @@ export const useDocumentStore = create((set, get) => ({
       }
       return questions;
     } catch {
+      fetchedSuggestionsCache.delete(docId);
       // Non-fatal; keep fallback sampleQuestions if backend endpoint is unavailable
       return [];
     }

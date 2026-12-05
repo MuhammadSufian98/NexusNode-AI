@@ -51,11 +51,65 @@ function extractQueryTerms(queryText = "") {
   };
 }
 
+const METADATA_INTENT_REGEX =
+  /\b(author|authors|wrote|written by|title|abstract|published|publication|doi|affiliation|committee|editor|editors|overview|about this (paper|document|pdf))\b/i;
+
+const NUMBERED_HEADER_REGEX =
+  /^(?:\d+(?:\.\d+)*\.?|\([a-z0-9]+\)|chapter\s+\d+|section\s+\d+)\s+\S/i;
+
+/**
+ * Computes a strong boost when query terms appear in ALL-CAPS or numbered section headers.
+ */
+function computeHeadingMatchScore(chunkText = "", { keywords, phrases }) {
+  if (!chunkText || (!keywords.length && !phrases.length)) return 0;
+
+  const lines = chunkText.split(/\r?\n/);
+  let bestLineScore = 0;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (trimmed.length < 3 || trimmed.length > 120) continue;
+
+    const isAllCaps =
+      /[A-Z]{2,}/.test(trimmed) && trimmed === trimmed.toUpperCase();
+    const isNumberedHeader = NUMBERED_HEADER_REGEX.test(trimmed);
+
+    if (!isAllCaps && !isNumberedHeader) continue;
+
+    const lowerLine = trimmed.toLowerCase();
+    let lineScore = 0;
+    let matchedKeywords = 0;
+
+    for (const phrase of phrases) {
+      if (lowerLine.includes(phrase)) {
+        lineScore += 25.0;
+      }
+    }
+
+    for (const kw of keywords) {
+      if (lowerLine.includes(kw)) {
+        matchedKeywords += 1;
+        lineScore += 10.0;
+      }
+    }
+
+    if (matchedKeywords >= 2) {
+      lineScore += 15.0;
+    }
+
+    if (lineScore > bestLineScore) {
+      bestLineScore = lineScore;
+    }
+  }
+
+  return bestLineScore;
+}
+
 /**
  * Score a chunk text against extracted query terms
  */
 function computeLexicalScore(chunkText = "", { keywords, phrases }) {
-  if (!chunkText) return 0;
+  if (!chunkText) return { score: 0, headingScore: 0 };
   const lowerText = chunkText.toLowerCase();
   let score = 0;
 
@@ -81,7 +135,11 @@ function computeLexicalScore(chunkText = "", { keywords, phrases }) {
     }
   }
 
-  return score;
+  // 3. Strong boost for ALL-CAPS or numbered section headers
+  const headingScore = computeHeadingMatchScore(chunkText, { keywords, phrases });
+  score += headingScore;
+
+  return { score, headingScore };
 }
 
 /**
@@ -188,11 +246,15 @@ export const hybridSearch = async ({
   const scoredLexicalChunks = [];
 
   for (const chunk of allChunks) {
-    const lexScore = computeLexicalScore(chunk.text, termData);
+    const { score: lexScore, headingScore } = computeLexicalScore(
+      chunk.text,
+      termData,
+    );
     if (lexScore > 0) {
       scoredLexicalChunks.push({
         ...chunk,
         lexicalScore: lexScore,
+        headingScore,
       });
     }
   }
@@ -214,6 +276,7 @@ export const hybridSearch = async ({
       rrfScore: rrf,
       vectorScore: chunk.vectorScore ?? 0,
       lexicalScore: 0,
+      metadataBoosted: false,
     });
   });
 
@@ -222,19 +285,68 @@ export const hybridSearch = async ({
     const id = chunk._id.toString();
     const rank = index + 1;
     const rrf = 1 / (60 + rank);
+    const headingBoost =
+      chunk.headingScore > 0
+        ? Math.min(0.015, chunk.headingScore * 0.0004)
+        : 0;
     if (chunkMap.has(id)) {
       const existing = chunkMap.get(id);
-      existing.rrfScore += rrf;
+      existing.rrfScore += rrf + headingBoost;
       existing.lexicalScore = chunk.lexicalScore;
     } else {
       chunkMap.set(id, {
         chunk,
-        rrfScore: rrf,
+        rrfScore: rrf + headingBoost,
         vectorScore: 0,
         lexicalScore: chunk.lexicalScore,
+        metadataBoosted: false,
       });
     }
   });
+
+  // 4b. Page-1 / Front-Matter Metadata Boost (authors, title, abstract, overview)
+  if (validDocObjIds.length > 0 && METADATA_INTENT_REGEX.test(queryText)) {
+    try {
+      let metaChunks = await DocumentChunk.find({
+        ...baseFilter,
+        "metadata.pageNumber": 1,
+      })
+        .select("_id text fileName metadata documentId")
+        .lean();
+
+      if (metaChunks.length < 2) {
+        const page2Chunks = await DocumentChunk.find({
+          ...baseFilter,
+          "metadata.pageNumber": 2,
+        })
+          .select("_id text fileName metadata documentId")
+          .lean();
+        metaChunks = [...metaChunks, ...page2Chunks];
+      }
+
+      const METADATA_RRF_BOOST = 0.05;
+      metaChunks.forEach((chunk, idx) => {
+        const id = chunk._id.toString();
+        const page = Number(chunk.metadata?.pageNumber || 1);
+        const boost = page === 1 ? METADATA_RRF_BOOST - idx * 0.001 : METADATA_RRF_BOOST * 0.6 - idx * 0.001;
+        if (chunkMap.has(id)) {
+          const existing = chunkMap.get(id);
+          existing.rrfScore += Math.max(0.01, boost);
+          existing.metadataBoosted = true;
+        } else {
+          chunkMap.set(id, {
+            chunk,
+            rrfScore: Math.max(0.01, boost),
+            vectorScore: 0,
+            lexicalScore: 0,
+            metadataBoosted: true,
+          });
+        }
+      });
+    } catch (metaErr) {
+      console.warn(`[HYBRID_SEARCH] Metadata page-1 boost failed: ${metaErr.message}`);
+    }
+  }
 
   // 5. Build Final Sorted Results
   const fusedResults = Array.from(chunkMap.values())
@@ -242,9 +354,13 @@ export const hybridSearch = async ({
     .map((entry) => {
       // Ensure embedding array is omitted from downstream chat context to save memory/tokens
       const { embedding, ...cleanChunk } = entry.chunk;
-      const score = entry.vectorScore > 0
-        ? Number(entry.vectorScore.toFixed(4))
-        : Number(Math.min(0.99, entry.rrfScore * 60).toFixed(4));
+      const baseScore =
+        entry.vectorScore > 0
+          ? Number(entry.vectorScore.toFixed(4))
+          : Number(Math.min(0.99, entry.rrfScore * 60).toFixed(4));
+      const score = entry.metadataBoosted
+        ? Number(Math.max(baseScore, 0.85).toFixed(4))
+        : baseScore;
 
       return {
         ...cleanChunk,

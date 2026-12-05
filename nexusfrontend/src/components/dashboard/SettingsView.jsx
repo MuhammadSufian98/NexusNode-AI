@@ -93,25 +93,35 @@ export function SettingsView() {
 
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
 
+  const user = useAuth((state) => state.user);
   const quota = useAuth((state) => state.quota) || {
-    plan: "Standard Plan",
-    resetDate: "Dec 1, 2026",
-    tokens: { used: 42500, limit: 100000, percent: 43 },
-    storage: { usedMB: 18.4, limitMB: 50.0, percent: 37 },
-    documents: { used: 6, limit: 20, percent: 30 },
+    plan: "",
+    planTier: user?.planTier || "free",
+    resetDate: "Daily",
+    tokens: { used: 0, limit: 0, percent: 0 },
+    storage: { usedMB: 0, limitMB: 0, percent: 0 },
+    documents: { used: 0, limit: 0, percent: 0 },
   };
 
-  const storageUsedMB = quota.storage?.usedMB ?? 18.4;
-  const storageLimitMB = quota.storage?.limitMB ?? 50.0;
-  const storagePercent = quota.storage?.percent ?? 37;
+  const isUnlimitedPlan = user?.planTier === "unlimited";
+  const storageUsedMB = quota.storage?.usedMB ?? 0;
+  const storageLimitMB = quota.storage?.limitMB ?? 0;
+  const storagePercent = quota.storage?.percent ?? 0;
 
-  const tokensUsed = quota.tokens?.used ?? 42500;
-  const tokensLimit = quota.tokens?.limit ?? 100000;
-  const tokenPercent = quota.tokens?.percent ?? 43;
+  const tokensUsed = user?.tokensUsedToday ?? quota.tokens?.used ?? 0;
+  const tokensLimit = user?.limits?.dailyTokenLimit ?? quota.tokens?.limit ?? 0;
+  const tokenPercent = isUnlimitedPlan
+    ? 0
+    : tokensLimit > 0
+    ? Math.min(100, Math.round((tokensUsed / tokensLimit) * 100))
+    : quota.tokens?.percent ?? 0;
 
-  const docsUsed = quota.documents?.used ?? 6;
-  const docsLimit = quota.documents?.limit ?? 20;
-  const docsPercent = quota.documents?.percent ?? 30;
+  const docsUsed = quota.documents?.used ?? 0;
+  const docsLimit = user?.limits?.maxDocuments ?? quota.documents?.limit ?? 0;
+  const docsPercent =
+    docsLimit > 0
+      ? Math.min(100, Math.round((docsUsed / docsLimit) * 100))
+      : quota.documents?.percent ?? 0;
 
   const [activeTab, setActiveTab] = useState("neural");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -352,7 +362,9 @@ export function SettingsView() {
 
                         <div className="text-right">
                           <p className="font-mono text-xs font-bold text-text-primary tabular-nums">
-                            {tokensUsed.toLocaleString()} / {tokensLimit.toLocaleString()} tokens
+                            {isUnlimitedPlan
+                              ? `${tokensUsed.toLocaleString()} / Unlimited`
+                              : `${tokensUsed.toLocaleString()} / ${tokensLimit.toLocaleString()} tokens`}
                           </p>
                           <p
                             className={`font-mono text-[10px] tabular-nums ${
@@ -363,7 +375,7 @@ export function SettingsView() {
                                 : "text-text-muted"
                             }`}
                           >
-                            {tokenPercent}%
+                            {isUnlimitedPlan ? "Unlimited" : `${tokenPercent}%`}
                           </p>
                         </div>
                       </div>

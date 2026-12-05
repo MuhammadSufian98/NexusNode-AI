@@ -1,95 +1,82 @@
 import mongoose from "mongoose";
 import Document from "../rag/documents.model.js";
 
-export const PLAN_LIMITS = {
-  free: {
-    label: "Standard Plan",
-    maxStorageBytes: 50 * 1024 * 1024, // 50 MB
-    maxDocuments: 5,
-    monthlyTokenLimit: 50000, // 50k tokens / month
-  },
-  pro: {
-    label: "Pro Researcher",
-    maxStorageBytes: 500 * 1024 * 1024, // 500 MB
-    maxDocuments: 50,
-    monthlyTokenLimit: 500000, // 500k tokens / month
-  },
-  enterprise: {
-    label: "Enterprise Lab",
-    maxStorageBytes: 2 * 1024 * 1024 * 1024, // 2 GB
-    maxDocuments: 250,
-    monthlyTokenLimit: 2000000, // 2M tokens / month
-  },
-};
-
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-
 const calcPercent = (used, limit) => {
   if (!limit || limit <= 0) return 0;
   return Math.min(100, Math.round((used / limit) * 1000) / 10);
 };
 
+const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+const getNextUtcMidnight = (now = new Date()) =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+
+const PLAN_TIER_LABELS = {
+  standard: "Standard Plan",
+  pro: "Pro Researcher",
+  unlimited: "Unlimited",
+};
+
 /**
- * Computes live plan quota status for a user, automatically resetting
- * monthly token usage if 30 days have elapsed since billingCycleStart.
- *
- * @param {Object|string|mongoose.Types.ObjectId} userOrId
- * @returns {Promise<{
- *   plan: string,
- *   planLabel: string,
- *   storage: { usedBytes: number, limitBytes: number, percent: number },
- *   documents: { used: number, limit: number, percent: number },
- *   tokens: { used: number, limit: number, percent: number, resetsAt: Date }
- * }>}
+ * Computes live quota status directly from the authenticated User's MongoDB
+ * `planTier`, `limits`, `features`, and daily usage counters.
  */
 export async function getUserQuotaStatus(userOrId) {
   let user = userOrId;
   const User = mongoose.models.User;
 
-  if ((!user || typeof user !== "object" || !user._id || user.plan === undefined) && User) {
+  if (
+    (!user ||
+      typeof user !== "object" ||
+      !user._id ||
+      user.limits === undefined ||
+      user.planTier === undefined) &&
+    User
+  ) {
     const id = user?._id || user;
     if (id && mongoose.Types.ObjectId.isValid(id)) {
-      user = await User.findById(id).select("plan usage");
+      user = await User.findById(id).select(
+        "plan planTier limits features usage tokensUsedToday webSearchesUsedToday dailyUsageDate",
+      );
     }
   }
 
   const userId = user?._id;
-  const planKey = user?.plan && PLAN_LIMITS[user.plan] ? user.plan : "free";
-  const limits = PLAN_LIMITS[planKey];
+  const planTier = user?.planTier || "standard";
+  const limits = user?.limits || {};
+  const features = user?.features || {};
+  const isUnlimited = planTier === "unlimited";
 
-  const cycleStart = user?.usage?.billingCycleStart
-    ? new Date(user.usage.billingCycleStart)
-    : new Date();
+  const now = new Date();
+  const todayKey = getUtcDateKey(now);
+  const resetsAt = getNextUtcMidnight(now);
 
-  const now = Date.now();
-  let tokensUsed = Number(user?.usage?.tokensUsedThisMonth || 0);
-  let resetsAt = new Date(cycleStart.getTime() + THIRTY_DAYS_MS);
+  let tokensUsedToday = Number(user?.tokensUsedToday || 0);
+  let webSearchesUsedToday = Number(user?.webSearchesUsedToday || 0);
 
-  // Auto-reset token counter if 30 days have elapsed
-  if (now - cycleStart.getTime() >= THIRTY_DAYS_MS) {
-    tokensUsed = 0;
-    const newCycleStart = new Date(now);
-    resetsAt = new Date(now + THIRTY_DAYS_MS);
+  // Auto-reset daily counters at UTC midnight
+  if (user && user.dailyUsageDate !== todayKey) {
+    tokensUsedToday = 0;
+    webSearchesUsedToday = 0;
 
-    if (userId) {
+    if (userId && User) {
       await User.updateOne(
         { _id: userId },
         {
           $set: {
-            "usage.tokensUsedThisMonth": 0,
-            "usage.billingCycleStart": newCycleStart,
+            tokensUsedToday: 0,
+            webSearchesUsedToday: 0,
+            dailyUsageDate: todayKey,
           },
         },
       ).catch(() => {});
     }
 
-    if (user && user.usage) {
-      user.usage.tokensUsedThisMonth = 0;
-      user.usage.billingCycleStart = newCycleStart;
-    }
+    user.tokensUsedToday = 0;
+    user.webSearchesUsedToday = 0;
+    user.dailyUsageDate = todayKey;
   }
 
-  // Exact storage and document count from Document collection
   let storageUsedBytes = 0;
   let documentsCount = 0;
 
@@ -107,24 +94,34 @@ export async function getUserQuotaStatus(userOrId) {
     documentsCount = docCount || 0;
   }
 
+  const maxDocuments = Number(limits.maxDocuments || 0);
+  const maxDocumentSizeMb = Number(limits.maxDocumentSizeMb || 0);
+  const dailyTokenLimit = Number(limits.dailyTokenLimit || 0);
+  const totalStorageLimitBytes = maxDocuments * maxDocumentSizeMb * 1024 * 1024;
+
   return {
-    plan: planKey,
-    planLabel: limits.label,
+    plan: planTier,
+    planTier,
+    planLabel: PLAN_TIER_LABELS[planTier] || "Standard Plan",
+    limits,
+    features,
     storage: {
       usedBytes: storageUsedBytes,
-      limitBytes: limits.maxStorageBytes,
-      percent: calcPercent(storageUsedBytes, limits.maxStorageBytes),
+      limitBytes: totalStorageLimitBytes,
+      percent: isUnlimited ? 0 : calcPercent(storageUsedBytes, totalStorageLimitBytes),
     },
     documents: {
       used: documentsCount,
-      limit: limits.maxDocuments,
-      percent: calcPercent(documentsCount, limits.maxDocuments),
+      limit: maxDocuments,
+      percent: isUnlimited ? 0 : calcPercent(documentsCount, maxDocuments),
     },
     tokens: {
-      used: tokensUsed,
-      limit: limits.monthlyTokenLimit,
-      percent: calcPercent(tokensUsed, limits.monthlyTokenLimit),
+      used: tokensUsedToday,
+      limit: dailyTokenLimit,
+      percent: isUnlimited ? 0 : calcPercent(tokensUsedToday, dailyTokenLimit),
       resetsAt,
     },
+    tokensUsedToday,
+    webSearchesUsedToday,
   };
 }

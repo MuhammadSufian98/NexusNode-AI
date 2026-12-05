@@ -53,6 +53,33 @@ const citationSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const webCitationSchema = new mongoose.Schema(
+  {
+    index: {
+      type: Number,
+      required: true,
+    },
+    title: {
+      type: String,
+    },
+    url: {
+      type: String,
+      required: true,
+    },
+    snippet: {
+      type: String,
+    },
+    score: {
+      type: Number,
+    },
+    sourceType: {
+      type: String,
+      default: "web",
+    },
+  },
+  { _id: false },
+);
+
 const messageSchema = new mongoose.Schema(
   {
     conversationId: {
@@ -77,6 +104,28 @@ const messageSchema = new mongoose.Schema(
     citations: {
       type: [citationSchema],
       default: [],
+    },
+    sourceType: {
+      type: String,
+      enum: ["pdf", "pdf_empty", "web"],
+      default: "pdf",
+    },
+    canWebFallback: {
+      type: Boolean,
+      default: false,
+    },
+    fallbackQuery: {
+      type: String,
+      default: "",
+    },
+    webCitations: {
+      type: [webCitationSchema],
+      default: [],
+    },
+    linkedWebConversationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Conversation",
+      default: null,
     },
     isEdited: {
       type: Boolean,

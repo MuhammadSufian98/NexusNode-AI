@@ -28,6 +28,7 @@ import { logger } from "./src/utils/logger.js";
 import User, { migrateLegacyUsernames } from "./src/auth/auth.model.js";
 import TempCode from "./src/auth/tempCode.model.js";
 import Document from "./src/rag/documents.model.js";
+import { ensureSystemConfigAndBackfillUsers } from "./src/config/seedSystemConfig.js";
 
 const app = express();
 
@@ -149,6 +150,7 @@ app.use(sanitizeInputs);
 const connectDB = async () => {
   try {
     await mongoose.connect(MONGO_URI, { dbName: MONGO_DB_NAME });
+    await ensureSystemConfigAndBackfillUsers();
     await migrateLegacyUsernames().catch((err) => {
       logger.warn("legacy_username_migration_warning", { error: err?.message });
     });

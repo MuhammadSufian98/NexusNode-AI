@@ -54,7 +54,12 @@ const publicUser = (user, stats = {}) => {
     bio: user.bio || "",
     roleTitle: user.roleTitle || "",
     organization: user.organization || "",
-    plan: user.plan || "free",
+    plan: user.planTier || user.plan || "standard",
+    planTier: user.planTier || "standard",
+    limits: user.limits || {},
+    features: user.features || {},
+    tokensUsedToday: Number(user.tokensUsedToday || 0),
+    webSearchesUsedToday: Number(user.webSearchesUsedToday || 0),
     personalization: {
       role: p.role || "",
       customRole: p.customRole || "",
@@ -116,7 +121,7 @@ export const getProfile = async (req, res) => {
     const startedAt = Date.now();
     const [user, documentCount, chunkCount, conversationCount] = await Promise.all([
       User.findById(req.user._id).select(
-        "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan usage",
+        "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
       ),
       Document.countDocuments({ userId: req.user._id }).catch(() => 0),
       DocumentChunk.countDocuments({ userId: req.user._id }).catch(() => 0),
@@ -139,6 +144,11 @@ export const getProfile = async (req, res) => {
       user: userPayload,
       stats,
       quota,
+      planTier: user.planTier || "standard",
+      limits: user.limits || {},
+      features: user.features || {},
+      tokensUsedToday: quota.tokensUsedToday,
+      webSearchesUsedToday: quota.webSearchesUsedToday,
     };
     const responseBytes = Buffer.byteLength(JSON.stringify(responsePayload), "utf8");
 

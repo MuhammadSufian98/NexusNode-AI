@@ -396,6 +396,130 @@ export function ProfileView() {
           {/* ========================================================= */}
           <div className="flex-1 w-full space-y-6 min-w-0">
             {/* ----------------------------------------------------- */}
+            {/* 0. PLAN TIER & LIVE LIMITS BREAKDOWN                  */}
+            {/* ----------------------------------------------------- */}
+            <div className="bg-surface border border-border-subtle rounded-xl p-5 sm:p-6 shadow-xs space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle pb-3.5">
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-bold text-text-primary tracking-tight">
+                      Plan &amp; Quota Limits
+                    </h3>
+                    <span className="font-mono text-[10px] font-bold uppercase text-accent bg-accent-soft border border-accent/30 px-2.5 py-0.5 rounded-full">
+                      {authUser?.planTier || "free"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-text-muted">
+                    Live entitlements synced from your account profile.
+                  </p>
+                </div>
+                {typeof authUser?.tokensUsedToday === "number" && (
+                  <span className="font-mono text-[11px] text-text-secondary tabular-nums">
+                    Used today:{" "}
+                    <strong className="text-text-primary">
+                      {authUser.tokensUsedToday.toLocaleString()}
+                    </strong>
+                    {authUser?.planTier === "unlimited"
+                      ? " (Unlimited)"
+                      : authUser?.limits?.dailyTokenLimit
+                      ? ` / ${authUser.limits.dailyTokenLimit.toLocaleString()}`
+                      : ""}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {[
+                  {
+                    label: "Daily Tokens",
+                    value:
+                      authUser?.planTier === "unlimited"
+                        ? "Unlimited"
+                        : authUser?.limits?.dailyTokenLimit !== undefined
+                        ? Number(authUser.limits.dailyTokenLimit).toLocaleString()
+                        : "—",
+                  },
+                  {
+                    label: "Max Documents",
+                    value:
+                      authUser?.limits?.maxDocuments !== undefined
+                        ? authUser.limits.maxDocuments
+                        : "—",
+                  },
+                  {
+                    label: "Max File Size",
+                    value:
+                      authUser?.limits?.maxDocumentSizeMb !== undefined
+                        ? `${authUser.limits.maxDocumentSizeMb} MB`
+                        : "—",
+                  },
+                  {
+                    label: "Document Groups",
+                    value:
+                      authUser?.limits?.maxDocumentGroups !== undefined
+                        ? authUser.limits.maxDocumentGroups
+                        : "—",
+                  },
+                  {
+                    label: "Daily Web Searches",
+                    value:
+                      authUser?.limits?.maxDailyWebSearches !== undefined
+                        ? authUser.limits.maxDailyWebSearches
+                        : "—",
+                  },
+                  {
+                    label: "Msgs / Conversation",
+                    value:
+                      authUser?.limits?.maxMessagesPerConversation !== undefined
+                        ? authUser.limits.maxMessagesPerConversation
+                        : "—",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="p-3 rounded-xl bg-surface-elevated/70 border border-border-subtle space-y-1"
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-text-muted">
+                      {item.label}
+                    </p>
+                    <p className="font-mono text-sm font-bold text-text-primary tabular-nums">
+                      {item.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              {authUser?.features && (
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {[
+                    { key: "allowWebFallback", label: "Web Research Fallback" },
+                    { key: "allowMultiPdfGroups", label: "Multi-PDF Groups" },
+                    { key: "allowExport", label: "Chat Export" },
+                  ].map((feat) => {
+                    const enabled = authUser.features?.[feat.key] !== false;
+                    return (
+                      <span
+                        key={feat.key}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+                          enabled
+                            ? "bg-accent/10 border-accent/25 text-accent"
+                            : "bg-surface-elevated border-border-subtle text-text-muted"
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            enabled ? "bg-accent" : "bg-text-muted/50"
+                          }`}
+                        />
+                        <span>{feat.label}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* ----------------------------------------------------- */}
             {/* 1. EDIT IDENTITY & RAG PERSONA CARD                   */}
             {/* ----------------------------------------------------- */}
             <form

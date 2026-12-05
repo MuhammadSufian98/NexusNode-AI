@@ -4,6 +4,7 @@ import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 
 import User from "./auth.model.js";
+import SystemConfig from "../models/SystemConfig.js";
 import TempCode from "./tempCode.model.js";
 import { logger } from "../utils/logger.js";
 
@@ -462,6 +463,16 @@ export const register = async (req, res) => {
       return res.status(400).json({ message: "Invalid or expired OTP code" });
     }
 
+    const sysConfig = await SystemConfig.findOne({
+      configKey: "default_user_limits",
+    }).lean();
+    if (!sysConfig) {
+      return res.status(503).json({
+        success: false,
+        message: "System configuration is not initialized. Please try again later.",
+      });
+    }
+
     const pwd_hash = await bcrypt.hash(password, 12);
     const personalization = buildPersonalizationPayload(req.body?.personalization);
 
@@ -472,6 +483,12 @@ export const register = async (req, res) => {
       pwd_hash,
       isVerified: true,
       personalization,
+      planTier: sysConfig.planTier,
+      limits: { ...sysConfig.limits },
+      features: { ...sysConfig.features },
+      tokensUsedToday: 0,
+      webSearchesUsedToday: 0,
+      dailyUsageDate: new Date().toISOString().slice(0, 10),
     });
 
     logger.info("auth_register_success", {

@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import DocumentGroup from "./documentGroups.model.js";
 import Document from "./documents.model.js";
+import User from "../auth/auth.model.js";
 
 /**
  * Validate and resolve an array of documentIds owned by the user.
@@ -55,6 +56,30 @@ export const listDocumentGroups = async (req, res) => {
 
 export const createDocumentGroup = async (req, res) => {
   try {
+    const user = await User.findById(req.user._id)
+      .select("planTier limits features")
+      .lean();
+
+    if (!user?.features?.allowMultiPdfGroups) {
+      return res.status(403).json({
+        success: false,
+        message: "Multi-PDF document groups are not enabled for your plan.",
+      });
+    }
+
+    if (user.planTier !== "unlimited") {
+      const existingGroupsCount = await DocumentGroup.countDocuments({
+        userId: req.user._id,
+      });
+      const maxGroups = Number(user.limits?.maxDocumentGroups || 0);
+      if (existingGroupsCount >= maxGroups) {
+        return res.status(403).json({
+          success: false,
+          message: `Document group limit (${maxGroups}) reached for your plan.`,
+        });
+      }
+    }
+
     const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
     if (!name) {
       return res.status(400).json({

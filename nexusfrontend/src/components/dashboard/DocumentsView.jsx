@@ -20,15 +20,13 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "react-hot-toast";
-import { useDocumentStore, useUiStore } from "@/store";
+import { useDocumentStore, useUiStore, useAuth } from "@/store";
 import { formatDate } from "@/utils/formatters";
 import dynamic from "next/dynamic";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
   ssr: false,
 });
-
-const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10MB
 
 const containerVariants = {
   initial: { opacity: 0 },
@@ -296,6 +294,15 @@ export function DocumentsView() {
   const uploadProgress = useDocumentStore((state) => state.uploadProgress);
 
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const user = useAuth((state) => state.user);
+
+  const maxDocuments = user?.limits?.maxDocuments;
+  const maxDocumentSizeMb = user?.limits?.maxDocumentSizeMb ?? 10;
+  const maxPdfBytes = maxDocumentSizeMb * 1024 * 1024;
+  const isDocLimitReached =
+    typeof maxDocuments === "number" &&
+    maxDocuments > 0 &&
+    documents.length >= maxDocuments;
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDoc, setActiveDoc] = useState(null);
@@ -316,10 +323,24 @@ export function DocumentsView() {
 
   const validateAndQueueFiles = useCallback(
     async (files) => {
+      if (isDocLimitReached) {
+        toast.error(`Document limit reached (${documents.length}/${maxDocuments}).`);
+        return;
+      }
+      const remainingSlots =
+        typeof maxDocuments === "number" && maxDocuments > 0
+          ? Math.max(0, maxDocuments - documents.length)
+          : Infinity;
+
       const validFiles = [];
 
       for (const file of files) {
         if (!file) continue;
+
+        if (validFiles.length >= remainingSlots) {
+          toast.error(`Document limit reached (${maxDocuments} max).`);
+          break;
+        }
 
         if (file.size === 0) {
           toast.error(`"${file.name || "File"}" is empty (0 bytes) and cannot be ingested.`);
@@ -335,8 +356,8 @@ export function DocumentsView() {
           continue;
         }
 
-        if (file.size > MAX_PDF_BYTES) {
-          toast.error(`"${file.name}" exceeds maximum allowed size (10MB).`);
+        if (file.size > maxPdfBytes) {
+          toast.error(`"${file.name}" exceeds maximum allowed size (${maxDocumentSizeMb}MB).`);
           continue;
         }
 
@@ -353,7 +374,7 @@ export function DocumentsView() {
         await uploadDocuments(validFiles);
       }
     },
-    [uploadDocuments]
+    [uploadDocuments, isDocLimitReached, documents.length, maxDocuments, maxPdfBytes, maxDocumentSizeMb]
   );
 
   const handleFileInputChange = async (e) => {
@@ -451,8 +472,19 @@ export function DocumentsView() {
               <h2 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
                 Document Library
               </h2>
-              <span className="font-mono text-[9px] font-bold uppercase text-text-secondary bg-surface-elevated border border-border-subtle px-1.5 py-0.5 rounded">
-                {filteredDocs.length} Total
+              <span
+                className={`font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded border ${
+                  isDocLimitReached
+                    ? "text-rose-500 bg-rose-500/10 border-rose-500/30"
+                    : "text-text-secondary bg-surface-elevated border-border-subtle"
+                }`}
+              >
+                {typeof maxDocuments === "number" && maxDocuments > 0
+                  ? `${documents.length} / ${maxDocuments} PDFs`
+                  : `${filteredDocs.length} Total`}
+              </span>
+              <span className="hidden sm:inline font-mono text-[9px] text-text-muted">
+                Max {maxDocumentSizeMb}MB/PDF
               </span>
             </div>
             <p className="font-mono text-[10px] text-text-muted">
@@ -513,7 +545,7 @@ export function DocumentsView() {
                 Drop your PDF document here
               </p>
               <p className="text-xs text-text-muted font-medium">
-                Maximum file size: 10MB (PDF only)
+                Maximum file size: {maxDocumentSizeMb}MB (PDF only)
               </p>
             </motion.div>
           )}

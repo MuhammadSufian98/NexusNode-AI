@@ -68,22 +68,31 @@ export default function NexusProfileCard({
     ]
   );
 
+  const authUser = useAuth((state) => state.user);
   const authQuota = useAuth((state) => state.quota);
   const quota = useMemo(
     () =>
       profile?.quota ||
       authQuota || {
-        plan: "Standard Plan",
-        resetDate: "Dec 1, 2026",
-        tokens: { used: 42500, limit: 100000, percent: 43 },
-        storage: { usedMB: 18.4, limitMB: 50.0, percent: 37 },
-        documents: { used: 6, limit: 20, percent: 30 },
+        plan: "",
+        planTier: authUser?.planTier || "free",
+        resetDate: "Daily",
+        tokens: { used: 0, limit: 0, percent: 0 },
+        storage: { usedMB: 0, limitMB: 0, percent: 0 },
+        documents: { used: 0, limit: 0, percent: 0 },
       },
-    [profile?.quota, authQuota]
+    [profile?.quota, authQuota, authUser?.planTier]
   );
 
-  const storagePercent = quota.storage?.percent ?? 37;
-  const tokensPercent = quota.tokens?.percent ?? 43;
+  const isUnlimitedPlan = (profile?.planTier || authUser?.planTier) === "unlimited";
+  const tokensUsed = profile?.tokensUsedToday ?? authUser?.tokensUsedToday ?? quota.tokens?.used ?? 0;
+  const tokensLimit = profile?.limits?.dailyTokenLimit ?? authUser?.limits?.dailyTokenLimit ?? quota.tokens?.limit ?? 0;
+  const storagePercent = quota.storage?.percent ?? 0;
+  const tokensPercent = isUnlimitedPlan
+    ? 0
+    : tokensLimit > 0
+    ? Math.min(100, Math.round((tokensUsed / tokensLimit) * 100))
+    : quota.tokens?.percent ?? 0;
   const overallUsagePercent = Math.max(storagePercent, tokensPercent);
 
   // 44px x 44px SVG ring geometry
@@ -409,7 +418,7 @@ ID: @${email.split("@")[0]}`;
                   {/* Hover/Focus InfoTooltip on Corner Ring */}
                   <div className="absolute -top-1 -right-1 z-20">
                     <InfoTooltip
-                      text={`${quota.plan || "Standard Plan"} • Cloud Storage: ${quota.storage?.usedMB ?? 18.4} MB / ${quota.storage?.limitMB ?? 50} MB (${storagePercent}%) • AI Tokens: ${((quota.tokens?.used ?? 42500) / 1000).toFixed(1)}k / ${((quota.tokens?.limit ?? 100000) / 1000).toFixed(0)}k (${tokensPercent}%)`}
+                      text={`${quota.plan || `${(authUser?.planTier || "free").toUpperCase()} Plan`} • Cloud Storage: ${quota.storage?.usedMB ?? 0} MB / ${quota.storage?.limitMB ?? 0} MB (${storagePercent}%) • AI Tokens: ${isUnlimitedPlan ? `${tokensUsed.toLocaleString()} used (Unlimited)` : `${(tokensUsed / 1000).toFixed(1)}k / ${(tokensLimit / 1000).toFixed(0)}k (${tokensPercent}%)`}`}
                       side="bottom"
                       className="!ml-0 text-text-muted hover:text-text-primary"
                     />

@@ -17,6 +17,7 @@ import {
   ChevronLeft,
   ChevronDown,
   ArrowUpRight,
+  ArrowRight,
   BookOpen,
   Trash2,
   MessageSquare,
@@ -37,6 +38,8 @@ import {
   Volume2,
   Square,
   Layers,
+  Globe,
+  ExternalLink,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
@@ -176,26 +179,50 @@ const CustomCodeBlock = ({ className, children, ...props }) => {
   );
 };
 
+function getHostname(url) {
+  if (!url || typeof url !== "string") return "External source";
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
 // -------------------------------------------------------------
 // DELIMITER NORMALIZER (LaTeX & Citation Pills)
 // -------------------------------------------------------------
+function normalizeLatexDelimiters(markdown) {
+  if (!markdown || typeof markdown !== "string") return "";
+
+  let processed = markdown;
+
+  // 1. Convert block math \[ ... \] -> $$ ... $$
+  processed = processed.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => `$$\n${formula.trim()}\n$$`);
+
+  // 2. Convert inline math \( ... \) -> $ ... $
+  processed = processed.replace(/\\\(([\s\S]*?)\\\)/g, (match, formula) => `$${formula.trim()}$`);
+
+  // 3. Strip any dangling unclosed \( or \[ (e.g. truncated streaming/final text)
+  processed = processed.replace(/\\\[(?![\s\S]*?\\\])/g, "");
+  processed = processed.replace(/\\\((?![\s\S]*?\\\))/g, "");
+
+  // 4. Wrap bare \begin{bmatrix}...\end{bmatrix} or \begin{pmatrix}...\end{pmatrix} in $$...$$ if not already delimited
+  processed = processed.replace(
+    /(?<!\$\$[\s\S]{0,10})\\begin\{(bmatrix|pmatrix)\}([\s\S]*?)\\end\{\1\}(?![\s\S]{0,10}\$\$)/g,
+    (match) => `$$\n${match.trim()}\n$$`
+  );
+
+  return processed;
+}
+
 function normalizeMessageContent(text, allowCitations = true) {
   if (!text || typeof text !== "string") return "";
 
   // 0. Normalize Unicode mathematical glyphs & repair legacy kerning artifacts
   let processed = normalizeMathGlyphs(text);
 
-  // 1. Normalize block math \[ ... \] to $$ ... $$
-  processed = processed.replace(/\\\[([\s\S]*?)\\\]/g, (match, formula) => `$$\n${formula.trim()}\n$$`);
-
-  // 2. Normalize inline math \( ... \) to $ ... $
-  processed = processed.replace(/\\\(([\s\S]*?)\\\)/g, (match, formula) => `$${formula.trim()}$`);
-
-  // 3. Wrap bare \begin{bmatrix}...\end{bmatrix} or \begin{pmatrix}...\end{pmatrix} in $$...$$ if not already delimited
-  processed = processed.replace(
-    /(?<!\$\$[\s\S]{0,10})\\begin\{(bmatrix|pmatrix)\}([\s\S]*?)\\end\{\1\}(?![\s\S]{0,10}\$\$)/g,
-    (match) => `$$\n${match.trim()}\n$$`
-  );
+  // 1. Normalize LaTeX delimiters and guard unclosed math
+  processed = normalizeLatexDelimiters(processed);
 
   // 4. Normalize all [N](#citation-N) and 【N】 links into clean [N] tokens BEFORE rendering
   //    so ReactMarkdown never greedily spans text-accent across surrounding prose.
@@ -204,7 +231,7 @@ function normalizeMessageContent(text, allowCitations = true) {
 
   if (!allowCitations) {
     // Hold back inline citation pills while typewriter rendering is still in progress
-    processed = processed.replace(/(?<!\[|!|#)\[(\d+)\](?!\(|\:)/g, "");
+    processed = processed.replace(/(?<!\[|!|#)\[(?:Web\s+)?(\d+)\](?!\(|\:)/gi, "");
   }
 
   return processed;
@@ -220,9 +247,46 @@ function renderWithCitations(children, msg, onSelectCitationBadge, allowCitation
   }
 
   if (typeof children === "string") {
-    const parts = children.split(/(\[\d+\])/g);
+    const parts = children.split(/(\[(?:Web\s+)?\d+\])/gi);
     if (parts.length === 1) return children;
     return parts.map((part, idx) => {
+      const webMatch = /^\[Web\s+(\d+)\]$/i.exec(part);
+      if (webMatch) {
+        const webNum = parseInt(webMatch[1], 10);
+        const webTarget =
+          msg?.webCitations?.find((c) => Number(c.index) === webNum) ||
+          msg?.webCitations?.[webNum - 1];
+        const webLabel = webTarget
+          ? `${webTarget.title || "Web Source"} (${getHostname(webTarget.url)})`
+          : `Web source [${webNum}]`;
+
+        if (webTarget?.url) {
+          return (
+            <a
+              key={`web-cit-${webNum}-${idx}`}
+              href={webTarget.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="inline-flex items-center justify-center px-1.5 py-0.5 mx-0.5 text-[11px] font-mono font-semibold rounded-md bg-accent-soft text-accent border border-accent/20 hover:border-accent/40 transition-colors cursor-pointer align-baseline select-none no-underline"
+              title={webLabel}
+            >
+              <span>[Web {webNum}]</span>
+            </a>
+          );
+        }
+
+        return (
+          <span
+            key={`web-cit-${webNum}-${idx}`}
+            className="inline-flex items-center justify-center px-1.5 py-0.5 mx-0.5 text-[11px] font-mono font-semibold rounded-md bg-accent-soft text-accent border border-accent/20 align-baseline select-none"
+            title={webLabel}
+          >
+            [Web {webNum}]
+          </span>
+        );
+      }
+
       const match = /^\[(\d+)\]$/.exec(part);
       if (!match) return part;
       const citNum = parseInt(match[1], 10);
@@ -484,6 +548,11 @@ const MessageBubble = React.memo(
     onSelectCitation,
     onSelectCitationBadge,
     onTypingComplete,
+    onBranchToWebSearch,
+    onOpenLinkedWebConversation,
+    allowWebFallback = true,
+    allowExport = true,
+    isProcessing = false,
     isStreamingMessage = false,
     isSpeaking = false,
     activeWordIndex = -1,
@@ -492,6 +561,9 @@ const MessageBubble = React.memo(
   }) => {
     const isUser = msg.role === "user";
     const [copied, setCopied] = useState(false);
+    const [searchedFallback, setSearchedFallback] = useState(false);
+    const isWebFallbackSearched =
+      Boolean(msg.webFallbackTriggered) || (searchedFallback && isProcessing);
     const proseRef = useRef(null);
     const activeWordRef = useRef(null);
 
@@ -695,6 +767,14 @@ const MessageBubble = React.memo(
 
         <div className="flex-1 min-w-0 max-w-[92%] sm:max-w-[88%] space-y-2">
           <div className="bg-surface border border-border-subtle rounded-2xl rounded-tl-xs px-4 py-3 shadow-2xs space-y-3">
+            {msg.sourceType === "web" && (
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border border-accent/25 bg-accent/10 text-accent select-none">
+                  <Globe size={11} className="shrink-0" />
+                  <span>Web Grounded • External Sources</span>
+                </span>
+              </div>
+            )}
             {/* Prose Content (or Speech-Synced 3-Zone Progressive Highlighter while TTS plays) */}
             <div ref={proseRef} className="prose prose-sm max-w-none text-text-primary select-text">
             {isSpeaking && speechRenderNodes.length > 0 ? (
@@ -729,8 +809,8 @@ const MessageBubble = React.memo(
               remarkPlugins={[remarkGfm, remarkMath]}
               rehypePlugins={
                 !isDone
-                  ? [[rehypeKatex, { strict: false, throwOnError: false }]]
-                  : [[rehypeKatex, { strict: false, throwOnError: false }], rehypeHighlight]
+                  ? [[rehypeKatex, { throwOnError: false, strict: false, errorColor: "inherit" }]]
+                  : [[rehypeKatex, { throwOnError: false, strict: false, errorColor: "inherit" }], rehypeHighlight]
               }
               components={{
                 code: CustomCodeBlock,
@@ -863,7 +943,94 @@ const MessageBubble = React.memo(
                 />
               </motion.div>
             )}
+
+            {/* Opt-In Web Fallback / Linked Web Research Banner (Stage 3 only) */}
+            {isDone &&
+              (msg.canWebFallback === true || msg.sourceType === "pdf_empty") &&
+              (Boolean(msg.linkedWebConversationId) || allowWebFallback) && (
+              <motion.div
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: "easeOut" }}
+                className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-border-subtle/70"
+              >
+                <span className="text-xs text-text-muted">
+                  Not found in your uploaded PDFs.
+                </span>
+                {msg.linkedWebConversationId ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenLinkedWebConversation?.(msg.linkedWebConversationId)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-accent/10 hover:bg-accent/15 text-accent px-3 py-1.5 text-xs font-medium transition-all cursor-pointer active:scale-[0.97]"
+                  >
+                    <Globe size={13} className="shrink-0" />
+                    <span>View in Web Research</span>
+                    <ArrowRight size={13} className="shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isWebFallbackSearched || isProcessing}
+                    onClick={() => {
+                      if (isWebFallbackSearched || isProcessing) return;
+                      setSearchedFallback(true);
+                      onBranchToWebSearch?.({
+                        originMessageId: msg.id,
+                        query: msg.fallbackQuery,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-accent/10 hover:bg-accent/15 text-accent px-3 py-1.5 text-xs font-medium transition-all cursor-pointer active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
+                  >
+                    <Globe size={13} className="shrink-0" />
+                    <span>{isWebFallbackSearched ? "Opening Web Research..." : "Search the web instead"}</span>
+                  </button>
+                )}
+              </motion.div>
+            )}
           </div>
+
+          {/* Clickable Web Source Cards (Stage 3 only) */}
+          {isDone && msg.sourceType === "web" && Array.isArray(msg.webCitations) && msg.webCitations.length > 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="flex flex-wrap gap-2 pt-0.5"
+            >
+              {msg.webCitations.map((cit, idx) => {
+                const indexNum = cit.index ?? idx + 1;
+                const hostname = getHostname(cit.url);
+                return (
+                  <a
+                    key={`${cit.url || idx}-${indexNum}`}
+                    href={cit.url || "#"}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={cit.snippet || cit.title || hostname}
+                    className="group/webcard flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-border-subtle bg-surface hover:border-accent/40 hover:bg-surface-elevated transition-all min-w-[180px] max-w-[250px] no-underline"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono font-semibold text-accent shrink-0">
+                          [Web {indexNum}]
+                        </span>
+                        <span className="text-xs font-medium text-text-primary truncate">
+                          {cit.title || hostname}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-text-muted truncate mt-0.5">
+                        {hostname}
+                      </div>
+                    </div>
+                    <ExternalLink
+                      size={12}
+                      className="text-text-muted group-hover/webcard:text-accent shrink-0 transition-colors"
+                    />
+                  </a>
+                );
+              })}
+            </motion.div>
+          )}
 
           {/* Per-Message Action Bar (Stage 3 only: Table-Safe Copy, TTS Speaker, Export) */}
           {isDone && (
@@ -897,12 +1064,14 @@ const MessageBubble = React.memo(
                 {isSpeaking ? <Square size={12} /> : <Volume2 size={13} />}
               </button>
 
-              <ChatExportMenu
-                documentName={documentName}
-                messages={[msg]}
-                align="left"
-                direction="up"
-              />
+              {allowExport && (
+                <ChatExportMenu
+                  documentName={documentName}
+                  messages={[msg]}
+                  align="left"
+                  direction="up"
+                />
+              )}
 
               <span className="font-mono text-[9px] text-text-muted ml-1">
                 {msg.createdAt
@@ -928,7 +1097,16 @@ const MessageBubble = React.memo(
       prev.isStreamingMessage === next.isStreamingMessage &&
       prev.isSpeaking === next.isSpeaking &&
       prev.activeWordIndex === next.activeWordIndex &&
-      prev.msg.citations === next.msg.citations
+      prev.msg.citations === next.msg.citations &&
+      prev.msg.sourceType === next.msg.sourceType &&
+      prev.msg.canWebFallback === next.msg.canWebFallback &&
+      prev.msg.fallbackQuery === next.msg.fallbackQuery &&
+      prev.msg.linkedWebConversationId === next.msg.linkedWebConversationId &&
+      prev.msg.webFallbackTriggered === next.msg.webFallbackTriggered &&
+      prev.msg.webCitations === next.msg.webCitations &&
+      prev.allowWebFallback === next.allowWebFallback &&
+      prev.allowExport === next.allowExport &&
+      prev.isProcessing === next.isProcessing
     );
   }
 );
@@ -966,6 +1144,14 @@ export function ChatView() {
   const rawMessages = useChatStore((state) => state.messages);
   const messages = rawMessages || EMPTY_ARRAY;
   const sendMessage = useChatStore((state) => state.sendMessage);
+  const branchToWebSearch = useChatStore((state) => state.branchToWebSearch);
+  const openLinkedWebConversation = useChatStore((state) => state.openLinkedWebConversation);
+  const backToOriginPdfChat = useChatStore((state) => state.backToOriginPdfChat);
+  const workspaceMode = useChatStore((state) => state.workspaceMode);
+  const setWorkspaceMode = useChatStore((state) => state.setWorkspaceMode);
+  const webConversations = useChatStore((state) => state.webConversations) || EMPTY_ARRAY;
+  const loadWebConversations = useChatStore((state) => state.loadWebConversations);
+  const createWebSession = useChatStore((state) => state.createWebSession);
   const markMessageDone = useChatStore((state) => state.markMessageDone);
   const isProcessing = useChatStore((state) => state.isProcessing);
   const isStreaming = useChatStore((state) => state.isStreaming);
@@ -988,18 +1174,30 @@ export function ChatView() {
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
 
-  const tokensUsed = quota?.tokens?.used ?? 42500;
-  const tokensLimit = quota?.tokens?.limit ?? 100000;
-  const tokensRemaining = Math.max(0, tokensLimit - tokensUsed);
-  const tokenPercent =
-    quota?.tokens?.percent ??
-    Math.round((tokensUsed / (tokensLimit || 1)) * 100);
-  const remainingPercent =
-    tokensLimit > 0
-      ? Math.max(0, Math.min(100, Math.round((tokensRemaining / tokensLimit) * 100)))
-      : 0;
-  const isLimitReached = tokenPercent >= 100;
-  const isNearLimit = tokenPercent >= 80 && tokenPercent < 100;
+  const isUnlimitedPlan = user?.planTier === "unlimited";
+  const allowWebFallback = user?.features?.allowWebFallback !== false;
+  const allowMultiPdfGroups = user?.features?.allowMultiPdfGroups !== false;
+  const allowExport = user?.features?.allowExport !== false;
+  const maxDocumentGroups = user?.limits?.maxDocumentGroups;
+
+  const tokensUsed = user?.tokensUsedToday ?? quota?.tokens?.used ?? 0;
+  const tokensLimit = user?.limits?.dailyTokenLimit ?? quota?.tokens?.limit ?? 0;
+  const isQuotaLoading = !isUnlimitedPlan && tokensLimit <= 0;
+  const tokensRemaining = isUnlimitedPlan
+    ? Infinity
+    : Math.max(0, tokensLimit - tokensUsed);
+  const tokenPercent = isUnlimitedPlan
+    ? 0
+    : tokensLimit > 0
+    ? Math.min(100, Math.round((tokensUsed / tokensLimit) * 100))
+    : 0;
+  const remainingPercent = isUnlimitedPlan
+    ? 100
+    : tokensLimit > 0
+    ? Math.max(0, Math.min(100, Math.round((tokensRemaining / tokensLimit) * 100)))
+    : 0;
+  const isLimitReached = !isUnlimitedPlan && tokensLimit > 0 && tokenPercent >= 100;
+  const isNearLimit = !isUnlimitedPlan && tokensLimit > 0 && tokenPercent >= 80 && tokenPercent < 100;
 
   const {
     speakingMessageId,
@@ -1012,6 +1210,18 @@ export function ChatView() {
   const [quotaPopoverPinned, setQuotaPopoverPinned] = useState(false);
   const [quotaPopoverHovered, setQuotaPopoverHovered] = useState(false);
   const quotaPopoverRef = useRef(null);
+
+  const isWebMode = workspaceMode === "web";
+
+  const activeWebConversation = useMemo(
+    () =>
+      isWebMode
+        ? webConversations.find(
+            (c) => (c.id || c._id) === activeConversationId
+          ) || null
+        : null,
+    [isWebMode, webConversations, activeConversationId]
+  );
 
   const activeGroup = useMemo(
     () => documentGroups.find((g) => String(g.id) === String(activeGroupId)) || null,
@@ -1221,16 +1431,18 @@ export function ChatView() {
     }
   }, [messages, isProcessing, isStreaming]);
 
-  // Fetch document-specific suggested questions once per documentId if missing
+  const refreshedSuggestionsDocIdRef = useRef(null);
+
+  // Refresh document-specific suggested questions when a ready document is opened
   useEffect(() => {
     const docId = selectedDocument?.id || selectedDocument?._id;
-    if (
-      docId &&
-      selectedDocument?.status === "ready" &&
-      (!selectedDocument?.suggestedQuestions ||
-        selectedDocument.suggestedQuestions.length === 0)
-    ) {
-      fetchSuggestedQuestions(docId);
+    if (docId && selectedDocument?.status === "ready") {
+      if (refreshedSuggestionsDocIdRef.current !== String(docId)) {
+        refreshedSuggestionsDocIdRef.current = String(docId);
+        fetchSuggestedQuestions(docId, true);
+      }
+    } else if (!docId) {
+      refreshedSuggestionsDocIdRef.current = null;
     }
   }, [selectedDocument, fetchSuggestedQuestions]);
 
@@ -1242,11 +1454,11 @@ export function ChatView() {
     }
   }, [selectedDocument]);
 
-  // Sync threads on document change
+  // Sync threads on document change (PDF mode only)
   useEffect(() => {
     let isMounted = true;
     const loadSessions = async () => {
-      if (selectedDocument) {
+      if (selectedDocument && workspaceMode === "pdf") {
         const docId = selectedDocument.id || selectedDocument._id;
         if (lastLoadedDocId.current !== docId) {
           setIsLoadingSessionsList(true);
@@ -1258,7 +1470,7 @@ export function ChatView() {
           lastLoadedDocId.current = docId;
         }
         setMobileSubView("chat");
-      } else {
+      } else if (!selectedDocument) {
         lastLoadedDocId.current = null;
       }
     };
@@ -1267,7 +1479,7 @@ export function ChatView() {
     return () => {
       isMounted = false;
     };
-  }, [selectedDocument, loadUserChatThreads]);
+  }, [selectedDocument, workspaceMode, loadUserChatThreads]);
 
   // Stop SpeechRecognition on unmount
   useEffect(() => {
@@ -1346,28 +1558,42 @@ export function ChatView() {
     }
   }, [pendingPrompt, setPendingPrompt]);
 
+  const handleBranchToWebSearch = useCallback(
+    ({ originMessageId, query }) => {
+      branchToWebSearch({
+        originMessageId,
+        query,
+        originConversationId: activeConversationId,
+        originDocumentId: selectedDocument?.id || selectedDocument?._id || null,
+        originDocumentName: activeScopeLabel || selectedDocument?.name || "",
+      });
+    },
+    [branchToWebSearch, activeConversationId, selectedDocument, activeScopeLabel]
+  );
+
   const handleSendPrompt = useCallback(
     (promptText) => {
       const text = String(promptText || "").trim();
-      if (!text || isProcessing || selectedDocument?.status !== "ready") return;
-      sendMessage(text);
+      if (!text || isProcessing) return;
+      if (!isWebMode && selectedDocument?.status !== "ready") return;
+      sendMessage(
+        text,
+        null,
+        isWebMode ? { searchMode: "web", conversationType: "web" } : {}
+      );
       setInputValue("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
       }
     },
-    [isProcessing, selectedDocument, sendMessage]
+    [isProcessing, isWebMode, selectedDocument, sendMessage]
   );
 
   const handleSend = useCallback(() => {
-    if (
-      !inputValue.trim() ||
-      isProcessing ||
-      selectedDocument?.status !== "ready"
-    )
-      return;
+    if (!inputValue.trim() || isProcessing) return;
+    if (!isWebMode && selectedDocument?.status !== "ready") return;
     handleSendPrompt(inputValue.trim());
-  }, [inputValue, isProcessing, selectedDocument, handleSendPrompt]);
+  }, [inputValue, isProcessing, isWebMode, selectedDocument, handleSendPrompt]);
 
   const handleKeyDown = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -1414,7 +1640,13 @@ export function ChatView() {
           onClick={() => setQuotaPopoverPinned((prev) => !prev)}
           className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface-elevated transition-colors cursor-pointer"
           aria-label="Token quota details"
-          title={`${tokensRemaining.toLocaleString()} / ${tokensLimit.toLocaleString()} tokens left`}
+          title={
+            isUnlimitedPlan
+              ? "Unlimited tokens"
+              : isQuotaLoading
+              ? "Loading token quota..."
+              : `${tokensRemaining.toLocaleString()} / ${tokensLimit.toLocaleString()} tokens left`
+          }
         >
           <svg
             width="24"
@@ -1458,14 +1690,22 @@ export function ChatView() {
                 Token Quota
               </span>
               <span className="font-mono text-[11px] font-bold text-accent">
-                {remainingPercent}% left
+                {isUnlimitedPlan
+                  ? "Unlimited"
+                  : isQuotaLoading
+                  ? "Loading..."
+                  : `${remainingPercent}% left`}
               </span>
             </div>
             <p className="font-mono text-[11px] text-text-secondary tabular-nums">
-              {tokensRemaining.toLocaleString()} / {tokensLimit.toLocaleString()} tokens left
+              {isUnlimitedPlan
+                ? `${tokensUsed.toLocaleString()} used today • Unlimited`
+                : isQuotaLoading
+                ? "Fetching plan limits..."
+                : `${tokensRemaining.toLocaleString()} / ${tokensLimit.toLocaleString()} tokens left`}
             </p>
             <p className="font-mono text-[10px] text-text-muted">
-              Resets: {quota?.resetDate || "Monthly"}
+              Plan: {(user?.planTier || "free").toUpperCase()} • Resets: {quota?.resetDate || "Daily"}
             </p>
             {isLimitReached && (
               <button
@@ -1497,9 +1737,11 @@ export function ChatView() {
             e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
           }}
           onKeyDown={handleKeyDown}
-          disabled={!selectedDocument || isProcessing}
+          disabled={(!isWebMode && !selectedDocument) || isProcessing}
           placeholder={
-            activeScopeCount > 1
+            isWebMode
+              ? "Search the web with live citations..."
+              : activeScopeCount > 1
               ? `Ask across ${activeScopeCount} PDFs...`
               : selectedDocument
               ? "Ask anything about this PDF..."
@@ -1558,6 +1800,8 @@ export function ChatView() {
                 onSelectGroup={(group) => selectDocumentGroup(group)}
                 onCreateGroup={createDocumentGroup}
                 onDeleteGroup={deleteDocumentGroup}
+                allowMultiPdfGroups={allowMultiPdfGroups}
+                maxDocumentGroups={maxDocumentGroups}
                 direction="up"
                 align="left"
               />
@@ -1599,8 +1843,8 @@ export function ChatView() {
                 onClick={handleSend}
                 disabled={
                   !inputValue.trim() ||
-                  !selectedDocument ||
-                  selectedDocument.status !== "ready"
+                  (!isWebMode &&
+                    (!selectedDocument || selectedDocument.status !== "ready"))
                 }
                 className="w-9 h-9 rounded-full bg-accent text-accent-fg flex items-center justify-center disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer active:scale-95 shadow-xs"
                 title="Send message"
@@ -1618,10 +1862,87 @@ export function ChatView() {
   // Common Sidebar Content Component (Curved Bento Style)
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full min-h-0 bg-surface">
+      {/* Workspace Mode Switcher: PDF Library vs Web Research */}
+      <div className="px-3 pt-3 pb-2 border-b border-border-subtle shrink-0">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-elevated border border-border-subtle">
+          <button
+            type="button"
+            onClick={() => {
+              setWorkspaceMode("pdf");
+              if (selectedDocument) {
+                const docId = selectedDocument.id || selectedDocument._id;
+                lastLoadedDocId.current = null;
+                loadUserChatThreads(docId);
+              }
+            }}
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+              !isWebMode
+                ? "bg-surface text-text-primary shadow-2xs border border-border-subtle"
+                : "text-text-muted hover:text-text-primary"
+            }`}
+          >
+            <FileText size={12} className={!isWebMode ? "text-accent" : ""} />
+            <span>PDF Vault</span>
+          </button>
+          <button
+            type="button"
+            disabled={!allowWebFallback && !isWebMode}
+            onClick={async () => {
+              if (!allowWebFallback) return;
+              setWorkspaceMode("web");
+              setIsLoadingSessionsList(true);
+              try {
+                await loadWebConversations(true);
+              } finally {
+                setIsLoadingSessionsList(false);
+              }
+            }}
+            title={
+              allowWebFallback
+                ? "External web-grounded research"
+                : "Web Research is disabled on your current plan"
+            }
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              isWebMode
+                ? "bg-surface text-accent shadow-2xs border border-accent/25"
+                : "text-text-muted hover:text-text-primary"
+            }`}
+          >
+            <Globe size={12} className={isWebMode ? "text-accent" : ""} />
+            <span>Web Research</span>
+          </button>
+        </div>
+      </div>
+
       {/* Header */}
       <div className="p-3.5 border-b border-border-subtle shrink-0">
         <AnimatePresence mode="wait">
-          {!selectedDocument ? (
+          {isWebMode ? (
+            <motion.div
+              key="web-header"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.15 }}
+              className="flex items-center justify-between gap-2"
+            >
+              <div>
+                <h2 className="text-xs font-extrabold tracking-tight text-text-primary uppercase">
+                  Web Research
+                </h2>
+                <p className="font-mono text-[9px] text-text-muted">
+                  External web-grounded threads
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => createWebSession("New Web Research")}
+                className="flex items-center gap-1 font-mono text-[9px] font-bold bg-accent/10 hover:bg-accent/15 border border-accent/30 text-accent px-2 py-1 rounded-lg transition-all duration-150 cursor-pointer active:scale-[0.98]"
+              >
+                <span>+ New Web Search</span>
+              </button>
+            </motion.div>
+          ) : !selectedDocument ? (
             <motion.div
               key="files-header"
               initial={{ opacity: 0, y: -4 }}
@@ -1794,7 +2115,88 @@ export function ChatView() {
         className="flex-1 overflow-y-auto no-scrollbar p-2 space-y-1"
         data-lenis-prevent
       >
-        {!selectedDocument ? (
+        {isWebMode ? (
+          isLoadingSessionsList ? (
+            <SessionListSkeleton />
+          ) : webConversations.length === 0 ? (
+            <div className="p-6 text-center space-y-2">
+              <Globe size={22} className="mx-auto text-accent/80" />
+              <p className="text-xs font-bold text-text-primary">
+                No Web Research Yet
+              </p>
+              <p className="font-mono text-[9px] text-text-muted">
+                Click + New Web Search or branch from any PDF abstention.
+              </p>
+            </div>
+          ) : (
+            webConversations.map((thread) => {
+              const threadId = thread.id || thread._id;
+              const isActive = threadId === activeConversationId;
+
+              return (
+                <div
+                  key={threadId}
+                  className={`group relative rounded-xl border transition-all duration-150 ${
+                    isActive
+                      ? "bg-accent-soft border-accent/30 text-accent font-semibold shadow-2xs"
+                      : "bg-transparent border-transparent hover:bg-surface-elevated/80 hover:border-border-subtle"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isActive) {
+                        setIsLoadingSession(true);
+                        try {
+                          await loadSessionMessages(threadId);
+                        } finally {
+                          setIsLoadingSession(false);
+                        }
+                      }
+                      setMobileSubView("chat");
+                    }}
+                    className="w-full text-left p-2.5 pr-8 flex flex-col gap-1 cursor-pointer active:scale-[0.98]"
+                  >
+                    <span
+                      className={`text-xs truncate ${
+                        isActive ? "text-accent font-bold" : "text-text-primary font-medium"
+                      }`}
+                    >
+                      {thread.title || "Web Research"}
+                    </span>
+                    {thread.originDocumentName && (
+                      <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded-md bg-surface-elevated border border-border-subtle text-[9px] font-medium text-text-secondary max-w-full truncate">
+                        <FileText size={9} className="text-accent shrink-0" />
+                        <span className="truncate">{thread.originDocumentName}</span>
+                      </span>
+                    )}
+                    <span className="font-mono text-[9px] text-text-muted truncate">
+                      {thread.updatedAt
+                        ? new Date(thread.updatedAt).toLocaleDateString([], {
+                            month: "short",
+                            day: "numeric",
+                          })
+                        : "Recent"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteChatSession(threadId);
+                    }}
+                    className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity duration-150 absolute right-2 top-1/2 -translate-y-1/2 p-1 text-text-muted hover:text-accent rounded-md hover:bg-accent-soft cursor-pointer active:scale-[0.98]"
+                    title="Delete Web Research"
+                    aria-label="Delete Web Research"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              );
+            })
+          )
+        ) : !selectedDocument ? (
           readyDocuments.length === 0 ? (
             <div className="p-6 text-center space-y-2">
               <Folder size={22} className="mx-auto text-text-muted" />
@@ -2084,7 +2486,7 @@ export function ChatView() {
           }`}
         >
           {/* Mobile Viewport Header */}
-          {selectedDocument && (
+          {(selectedDocument || isWebMode) && (
             <div className="lg:hidden flex items-center justify-between px-3 py-2 border-b border-border-subtle bg-surface/95 shrink-0 relative">
               <button
                 type="button"
@@ -2092,79 +2494,49 @@ export function ChatView() {
                 className="flex items-center gap-1 font-mono text-[10px] font-bold text-text-secondary"
               >
                 <ChevronLeft size={14} />
-                <span>VAULT_INDEX</span>
+                <span>{isWebMode ? "WEB_RESEARCH" : "VAULT_INDEX"}</span>
               </button>
               <div className="flex items-center gap-2 min-w-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setScopePopoverSource((prev) =>
-                      prev === "mobile-header" ? null : "mobile-header"
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary truncate max-w-[170px] cursor-pointer"
-                >
-                  {activeGroup || activeScopeCount > 1 ? (
-                    <Folder size={12} className="text-accent shrink-0" />
-                  ) : (
-                    <FileText size={12} className="text-accent shrink-0" />
-                  )}
-                  <span className="truncate">{activeScopeLabel}</span>
-                  <ChevronDown size={11} className="text-text-muted shrink-0" />
-                </button>
-                {messages.length > 0 && (
+                {isWebMode ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent/10 border border-accent/25 text-xs font-semibold text-accent truncate max-w-[190px]">
+                    <Globe size={12} className="shrink-0" />
+                    <span className="truncate">Web Research</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScopePopoverSource((prev) =>
+                        prev === "mobile-header" ? null : "mobile-header"
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary truncate max-w-[170px] cursor-pointer"
+                  >
+                    {activeGroup || activeScopeCount > 1 ? (
+                      <Folder size={12} className="text-accent shrink-0" />
+                    ) : (
+                      <FileText size={12} className="text-accent shrink-0" />
+                    )}
+                    <span className="truncate">{activeScopeLabel}</span>
+                    <ChevronDown size={11} className="text-text-muted shrink-0" />
+                  </button>
+                )}
+                {allowExport && messages.length > 0 && (
                   <ChatExportMenu
-                    documentName={activeScopeLabel || selectedDocument.name}
+                    documentName={
+                      isWebMode
+                        ? activeWebConversation?.title || "Web Research"
+                        : activeScopeLabel || selectedDocument?.name
+                    }
                     messages={messages}
                     align="right"
                     direction="down"
                   />
                 )}
               </div>
-              <DocumentScopePopover
-                isOpen={scopePopoverSource === "mobile-header"}
-                onClose={() => setScopePopoverSource(null)}
-                readyDocuments={readyDocuments}
-                selectedDocumentIds={selectedDocumentIds}
-                documentGroups={documentGroups}
-                activeGroupId={activeGroupId}
-                onApplyMulti={(ids) => selectMultipleDocuments(ids)}
-                onSelectGroup={(group) => selectDocumentGroup(group)}
-                onCreateGroup={createDocumentGroup}
-                onDeleteGroup={deleteDocumentGroup}
-                direction="down"
-                align="right"
-              />
-            </div>
-          )}
-
-          {/* Desktop Chat Top Bar with Multi-PDF/Group Scope Pill & Export */}
-          {selectedDocument && (
-            <div className="hidden lg:flex items-center justify-between px-4 py-2 border-b border-border-subtle bg-surface shrink-0">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setScopePopoverSource((prev) =>
-                      prev === "header" ? null : "header"
-                    )
-                  }
-                  className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-elevated hover:bg-surface border border-border-subtle hover:border-accent/40 text-xs font-semibold text-text-primary transition-colors cursor-pointer"
-                  title="Switch PDFs or Document Group"
-                >
-                  {activeGroup || activeScopeCount > 1 ? (
-                    <Folder size={13} className="text-accent shrink-0" />
-                  ) : (
-                    <FileText size={13} className="text-accent shrink-0" />
-                  )}
-                  <span className="truncate max-w-[300px]">
-                    {activeScopeLabel}
-                  </span>
-                  <ChevronDown size={12} className="text-text-muted shrink-0" />
-                </button>
-
+              {!isWebMode && (
                 <DocumentScopePopover
-                  isOpen={scopePopoverSource === "header"}
+                  isOpen={scopePopoverSource === "mobile-header"}
                   onClose={() => setScopePopoverSource(null)}
                   readyDocuments={readyDocuments}
                   selectedDocumentIds={selectedDocumentIds}
@@ -2174,14 +2546,72 @@ export function ChatView() {
                   onSelectGroup={(group) => selectDocumentGroup(group)}
                   onCreateGroup={createDocumentGroup}
                   onDeleteGroup={deleteDocumentGroup}
+                  allowMultiPdfGroups={allowMultiPdfGroups}
+                  maxDocumentGroups={maxDocumentGroups}
                   direction="down"
-                  align="left"
+                  align="right"
                 />
-              </div>
+              )}
+            </div>
+          )}
 
-              {messages.length > 0 && (
+          {/* Desktop Chat Top Bar with Multi-PDF/Group Scope Pill or Web Research Pill & Export */}
+          {(selectedDocument || isWebMode) && (
+            <div className="hidden lg:flex items-center justify-between px-4 py-2 border-b border-border-subtle bg-surface shrink-0">
+              {isWebMode ? (
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-accent/10 border border-accent/25 text-xs font-semibold text-accent">
+                  <Globe size={13} className="shrink-0" />
+                  <span>Web Research • External Sources</span>
+                </div>
+              ) : (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScopePopoverSource((prev) =>
+                        prev === "header" ? null : "header"
+                      )
+                    }
+                    className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-elevated hover:bg-surface border border-border-subtle hover:border-accent/40 text-xs font-semibold text-text-primary transition-colors cursor-pointer"
+                    title="Switch PDFs or Document Group"
+                  >
+                    {activeGroup || activeScopeCount > 1 ? (
+                      <Folder size={13} className="text-accent shrink-0" />
+                    ) : (
+                      <FileText size={13} className="text-accent shrink-0" />
+                    )}
+                    <span className="truncate max-w-[300px]">
+                      {activeScopeLabel}
+                    </span>
+                    <ChevronDown size={12} className="text-text-muted shrink-0" />
+                  </button>
+
+                  <DocumentScopePopover
+                    isOpen={scopePopoverSource === "header"}
+                    onClose={() => setScopePopoverSource(null)}
+                    readyDocuments={readyDocuments}
+                    selectedDocumentIds={selectedDocumentIds}
+                    documentGroups={documentGroups}
+                    activeGroupId={activeGroupId}
+                    onApplyMulti={(ids) => selectMultipleDocuments(ids)}
+                    onSelectGroup={(group) => selectDocumentGroup(group)}
+                    onCreateGroup={createDocumentGroup}
+                    onDeleteGroup={deleteDocumentGroup}
+                    allowMultiPdfGroups={allowMultiPdfGroups}
+                    maxDocumentGroups={maxDocumentGroups}
+                    direction="down"
+                    align="left"
+                  />
+                </div>
+              )}
+
+              {allowExport && messages.length > 0 && (
                 <ChatExportMenu
-                  documentName={activeScopeLabel || selectedDocument.name}
+                  documentName={
+                    isWebMode
+                      ? activeWebConversation?.title || "Web Research"
+                      : activeScopeLabel || selectedDocument?.name
+                  }
                   messages={messages}
                   label="Export Full Chat"
                   align="right"
@@ -2190,6 +2620,38 @@ export function ChatView() {
               )}
             </div>
           )}
+
+          {/* Origin PDF Back-Reference Banner Inside Branched Web Research Chats */}
+          {isWebMode &&
+            (activeWebConversation?.originConversationId ||
+              activeWebConversation?.originDocumentName) && (
+              <div className="px-4 py-2 border-b border-accent/20 bg-accent/5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 min-w-0 text-xs text-text-secondary">
+                  <FileText size={13} className="text-accent shrink-0" />
+                  <span className="truncate">
+                    Branched from PDF chat:{" "}
+                    <strong className="font-semibold text-text-primary">
+                      {activeWebConversation.originConversationTitle ||
+                        activeWebConversation.title ||
+                        "PDF Chat"}
+                    </strong>
+                    {activeWebConversation.originDocumentName
+                      ? ` (${activeWebConversation.originDocumentName})`
+                      : ""}
+                  </span>
+                </div>
+                {activeWebConversation.originConversationId && (
+                  <button
+                    type="button"
+                    onClick={() => backToOriginPdfChat(activeWebConversation)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-accent/30 bg-surface hover:bg-accent/10 text-accent px-2.5 py-1 text-xs font-medium transition-all cursor-pointer active:scale-[0.97] shrink-0"
+                  >
+                    <ChevronLeft size={13} className="shrink-0" />
+                    <span>Back to PDF Chat</span>
+                  </button>
+                )}
+              </div>
+            )}
 
           {/* Message Feed Canvas */}
           <div
@@ -2200,7 +2662,7 @@ export function ChatView() {
             data-lenis-prevent
           >
             <div className="max-w-3xl mx-auto w-full px-1 sm:px-3 space-y-4 md:space-y-5 flex-1 flex flex-col">
-              {!selectedDocument ? (
+              {!isWebMode && !selectedDocument ? (
                 <div className="h-full flex flex-col items-center justify-center p-6 text-center max-w-sm mx-auto space-y-3 my-auto">
                   <div className="w-11 h-11 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
                     <Compass size={20} />
@@ -2219,40 +2681,44 @@ export function ChatView() {
                   {/* Centered AI Mode Heading & Subtitle */}
                   <div className="text-center space-y-1.5 mb-6">
                     <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-text-primary">
-                      Ask Your Document
+                      {isWebMode ? "Web Research" : "Ask Your Document"}
                     </h2>
                     <p className="text-xs sm:text-sm text-text-muted">
-                      Ask detailed questions for grounded, page-verified responses
+                      {isWebMode
+                        ? "Ask any question for live, source-cited external web answers"
+                        : "Ask detailed questions for grounded, page-verified responses"}
                     </p>
                   </div>
 
                   {/* Floating Glowing Input Card */}
                   {renderGlowingComposer(true)}
 
-                  {/* Vertical Suggested Questions Directly Below Input */}
-                  <div className="w-full max-w-xl mt-5 space-y-2.5">
-                    {questions.slice(0, 4).map((q, idx) => {
-                      const opacitySteps = [
-                        "opacity-95",
-                        "opacity-80",
-                        "opacity-65",
-                        "opacity-50",
-                      ];
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => handleSendPrompt(q)}
-                          className={`w-full ${
-                            opacitySteps[idx] || "opacity-65"
-                          } hover:opacity-100 hover:text-accent transition-all text-left flex items-center gap-3 py-1.5 text-sm text-text-secondary cursor-pointer`}
-                        >
-                          <ArrowUpRight size={14} className="text-accent shrink-0" />
-                          <span className="truncate">{q}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {/* Vertical Suggested Questions Directly Below Input (PDF Mode) */}
+                  {!isWebMode && (
+                    <div className="w-full max-w-xl mt-5 space-y-2.5">
+                      {questions.slice(0, 4).map((q, idx) => {
+                        const opacitySteps = [
+                          "opacity-95",
+                          "opacity-80",
+                          "opacity-65",
+                          "opacity-50",
+                        ];
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleSendPrompt(q)}
+                            className={`w-full ${
+                              opacitySteps[idx] || "opacity-65"
+                            } hover:opacity-100 hover:text-accent transition-all text-left flex items-center gap-3 py-1.5 text-sm text-text-secondary cursor-pointer`}
+                          >
+                            <ArrowUpRight size={14} className="text-accent shrink-0" />
+                            <span className="truncate">{q}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               ) : (
                 messages.map((msg) => (
@@ -2260,7 +2726,11 @@ export function ChatView() {
                     key={msg.id}
                     msg={msg}
                     user={user}
-                    documentName={activeScopeLabel || selectedDocument?.name}
+                    documentName={
+                      isWebMode
+                        ? activeWebConversation?.title || "Web Research"
+                        : activeScopeLabel || selectedDocument?.name
+                    }
                     editingMessageId={editingMessageId}
                     editingText={editingText}
                     setEditingMessageId={setEditingMessageId}
@@ -2269,6 +2739,11 @@ export function ChatView() {
                     onSelectCitation={handleSelectCitation}
                     onSelectCitationBadge={handleSelectCitationBadge}
                     onTypingComplete={markMessageDone}
+                    onBranchToWebSearch={handleBranchToWebSearch}
+                    onOpenLinkedWebConversation={openLinkedWebConversation}
+                    allowWebFallback={allowWebFallback}
+                    allowExport={allowExport}
+                    isProcessing={isProcessing}
                     isStreamingMessage={Boolean(
                       msg.isStreaming || streamingMessageId === msg.id
                     )}

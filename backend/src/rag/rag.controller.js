@@ -54,112 +54,56 @@ const normalizeQuestion = (raw) => {
     .replace(/\s+/g, " ")
     .trim();
   if (!q || q.length < 12) return "";
+  if (q.length > 110) {
+    q = q.slice(0, 109).replace(/\s+\S*$/, "").trim();
+  }
   if (!q.endsWith("?")) q += "?";
   if (GENERIC_QUESTION_PATTERNS.some((re) => re.test(q))) return "";
   return q;
 };
 
-/**
- * Deterministic fallback that extracts section headings or key phrases from chunks
- * to build 4 clean, document-grounded questions when LLM generation fails or times out.
- */
-const deriveFallbackQuestions = (chunks = [], docTitle = "this document") => {
-  const cleanTitle = String(docTitle || "this document")
-    .replace(/\.pdf$/i, "")
-    .replace(/[_-]+/g, " ")
-    .trim() || "this document";
+const LEGACY_SUGGESTION_REGEX =
+  /What does the document specify about|What key rules, requirements, or details apply to|structured or evaluated in the document|What main points are covered under|relate to the core conclusions|key findings, methods, or criteria are presented for|specify about Dr\./i;
 
-  const candidateTopics = [];
-  const seen = new Set();
+const isLegacySuggestion = (q) => LEGACY_SUGGESTION_REGEX.test(String(q || ""));
 
-  const addTopic = (raw) => {
-    const cleaned = String(raw || "")
-      .replace(/^\s*(?:\d+(?:\.\d+)*[.)]?\s+|[-*•]\s+)/, "")
-      .replace(/[:;.,!?]+$/, "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (cleaned.length < 4 || cleaned.length > 75) return;
-    if (/^(page \d+|table of contents|references|bibliography|appendix|copyright|abstract)$/i.test(cleaned)) {
-      return;
+const selectFourQuestions = (questions = [], offsetParam) => {
+  const clean = questions.filter((q) => typeof q === "string" && q.trim() && !isLegacySuggestion(q));
+  if (clean.length <= 4) return clean;
+
+  if (offsetParam !== undefined && offsetParam !== "" && !Number.isNaN(Number(offsetParam))) {
+    const start = Math.max(0, Math.floor(Number(offsetParam))) % clean.length;
+    const out = [];
+    for (let i = 0; i < 4; i++) {
+      out.push(clean[(start + i) % clean.length]);
     }
-    const key = cleaned.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      candidateTopics.push(cleaned);
-    }
-  };
-
-  for (const chunk of chunks) {
-    const text = typeof chunk === "string" ? chunk : chunk?.text || "";
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-
-    for (const line of lines) {
-      // Heading-like lines: 2-9 words, no terminal period, starts with capital or number
-      const words = line.split(/\s+/);
-      if (
-        words.length >= 2 &&
-        words.length <= 9 &&
-        !/[.!?]$/.test(line) &&
-        /^(\d+[\d.]*\s+)?[A-Z]/.test(line)
-      ) {
-        addTopic(line);
-      }
-      if (candidateTopics.length >= 6) break;
-    }
-
-    // Also mine capitalized multi-word key phrases if headings are sparse
-    if (candidateTopics.length < 4) {
-      const phraseMatches = text.match(/\b[A-Z][a-zA-Z0-9-]+(?:\s+[A-Z][a-zA-Z0-9-]+){1,4}\b/g) || [];
-      for (const phrase of phraseMatches) {
-        addTopic(phrase);
-        if (candidateTopics.length >= 6) break;
-      }
-    }
-    if (candidateTopics.length >= 6) break;
+    return out;
   }
 
-  const templates = [
-    (t) => `How does the document define or explain ${t}?`,
-    (t) => `What key findings, methods, or criteria are presented for ${t}?`,
-    (t) => `What specific details or evidence support the discussion of ${t}?`,
-    (t) => `How does ${t} relate to the core conclusions in ${cleanTitle}?`,
-  ];
-
-  const questions = [];
-  for (let i = 0; i < 4; i++) {
-    const topic = candidateTopics[i];
-    if (topic) {
-      questions.push(templates[i](topic));
-    }
+  // Random 4-item sample from the accumulated pool
+  const indices = Array.from({ length: clean.length }, (_, i) => i);
+  for (let i = indices.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [indices[i], indices[j]] = [indices[j], indices[i]];
   }
-
-  const genericFallbacks = [
-    `What specific methodology, framework, or approach is detailed in ${cleanTitle}?`,
-    `What key metrics, constraints, or requirements are highlighted in ${cleanTitle}?`,
-    `What primary arguments or technical mechanisms are established in ${cleanTitle}?`,
-    `What conclusions or practical implications can be drawn from ${cleanTitle}?`,
-  ];
-
-  for (const fb of genericFallbacks) {
-    if (questions.length >= 4) break;
-    if (!questions.includes(fb)) {
-      questions.push(fb);
-    }
-  }
-
-  return questions
-    .slice(0, 4)
-    .map((q) => cleanExtractedText(String(q).normalize("NFKC")));
+  return indices.slice(0, 4).sort((a, b) => a - b).map((idx) => clean[idx]);
 };
 
 /**
- * Generates 4-5 concise, study/research-focused questions strictly answerable from
- * the provided representative document chunks, with a 15s timeout and safe fallback.
+ * Generates concise, natural, answerable questions from substantive body chunks via Groq.
+ * Never uses regex/template fallbacks.
  */
-const generateSuggestedQuestionsForChunks = async (chunks = [], docTitle = "document.pdf") => {
-  const representativeChunks = chunks.slice(0, 6);
+const generateLlmSuggestedQuestions = async (
+  chunks = [],
+  { existingQuestions = [], targetCount = 4, docTitle = "document.pdf" } = {},
+) => {
+  const bodyChunks = chunks.filter((c) => {
+    const page = Number(c?.metadata?.pageNumber || c?.pageNumber || 1);
+    return page >= 3;
+  });
+  const representativeChunks = (bodyChunks.length > 0 ? bodyChunks : chunks).slice(0, 6);
   if (representativeChunks.length === 0) {
-    return deriveFallbackQuestions([], docTitle);
+    return [];
   }
 
   const combinedExcerpt = representativeChunks
@@ -174,16 +118,14 @@ const generateSuggestedQuestionsForChunks = async (chunks = [], docTitle = "docu
     .slice(0, SUGGESTIONS_EXCERPT_CHAR_LIMIT);
 
   if (!combinedExcerpt.trim()) {
-    return deriveFallbackQuestions(representativeChunks, docTitle);
+    return [];
   }
 
-  const prompt = `You are a research and study assistant. Based ONLY on the document excerpts below from "${String(docTitle || "document").replace(/"/g, "'")}", generate 4 to 5 concise, specific, high-value study or research questions that are strictly answerable from these excerpts.
+  const existingValidQuestions = existingQuestions.filter(
+    (q) => typeof q === "string" && q.trim() && !isLegacySuggestion(q),
+  );
 
-Rules:
-- Every question MUST reference concrete concepts, terms, methods, findings, or claims present in the excerpts.
-- Do NOT include generic filler questions like "What is this document about?" or "Can you summarize this?".
-- Keep each question concise (under 140 characters) and end with a question mark.
-- Return ONLY valid JSON in this exact shape: {"questions": ["Question 1?", "Question 2?", "Question 3?", "Question 4?"]}
+  const prompt = `Based strictly on the NEW document excerpts below, write ${targetCount} concise, natural, answerable questions covering distinct topics in these excerpts. Do NOT ask about editors, committee members, authors, or cover-page titles. Do NOT repeat or paraphrase any of these existing questions: ${JSON.stringify(existingValidQuestions)}. Return ONLY a valid JSON array of ${targetCount} strings.
 
 Document Excerpts:
 ${combinedExcerpt}`;
@@ -192,10 +134,9 @@ ${combinedExcerpt}`;
     const completion = await withTimeout(
       createResilientGroqCompletion(groq, {
         messages: [{ role: "user", content: prompt }],
-        model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-        response_format: { type: "json_object" },
-        temperature: 0.3,
-        max_tokens: 450,
+        model: process.env.GROQ_SUGGESTIONS_MODEL || "openai/gpt-oss-20b",
+        temperature: 0.35,
+        max_tokens: 300,
       }),
       SUGGESTIONS_TIMEOUT_MS,
     );
@@ -205,56 +146,95 @@ ${combinedExcerpt}`;
       throw new Error("Empty response from Groq suggestion generator.");
     }
 
+    const strippedContent = String(rawContent)
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+
     let parsed;
     try {
-      parsed = JSON.parse(rawContent);
+      parsed = JSON.parse(strippedContent);
     } catch {
-      // Fallback: parse line-separated output if JSON mode returned plain lines
-      parsed = { questions: rawContent.split(/\r?\n/) };
+      const arrayMatch = strippedContent.match(/\[[\s\S]*\]/);
+      if (arrayMatch) {
+        try {
+          parsed = JSON.parse(arrayMatch[0]);
+        } catch {
+          parsed = strippedContent.split(/\r?\n/);
+        }
+      } else {
+        parsed = strippedContent.split(/\r?\n/);
+      }
     }
 
-    const rawList = Array.isArray(parsed?.questions)
-      ? parsed.questions
-      : Array.isArray(parsed)
-        ? parsed
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+        ? parsed.questions
         : Object.values(parsed || {}).find((v) => Array.isArray(v)) || [];
 
     const deduped = [];
-    const seen = new Set();
+    const seen = new Set(existingValidQuestions.map((q) => q.trim().toLowerCase()));
     for (const item of rawList) {
       const q = normalizeQuestion(item);
-      if (!q) continue;
-      const key = q.toLowerCase();
+      if (!q || isLegacySuggestion(q)) continue;
+      const key = q.trim().toLowerCase();
       if (!seen.has(key)) {
         seen.add(key);
         deduped.push(q);
       }
-      if (deduped.length >= 5) break;
+      if (deduped.length >= targetCount) break;
     }
 
-    if (deduped.length >= 4) {
-      return deduped;
-    }
-
-    // Top up with deterministic fallback questions if LLM returned fewer than 4
-    const fallbacks = deriveFallbackQuestions(representativeChunks, docTitle);
-    for (const fb of fallbacks) {
-      if (deduped.length >= 4) break;
-      const key = fb.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        deduped.push(fb);
-      }
-    }
-    return deduped.slice(0, 5);
+    return deduped;
   } catch (err) {
-    logger.warn("suggested_questions_llm_fallback", {
+    logger.warn("suggested_questions_llm_failed", {
       docTitle,
       error: err?.message || "Unknown error",
     });
-    return deriveFallbackQuestions(representativeChunks, docTitle);
+    return [];
   }
 };
+
+/**
+ * Generates and appends new unique LLM-written questions from a newly indexed batch
+ * onto `doc.suggestedQuestions` in MongoDB, stripping any legacy template items.
+ */
+export async function appendBatchSuggestedQuestions(
+  docId,
+  newlyIndexedChunks = [],
+  targetCount = 4,
+) {
+  if (!docId || !Array.isArray(newlyIndexedChunks) || newlyIndexedChunks.length === 0) {
+    return [];
+  }
+
+  const doc = await Document.findById(docId);
+  if (!doc) return [];
+
+  const existingValid = (Array.isArray(doc.suggestedQuestions) ? doc.suggestedQuestions : [])
+    .map((q) => String(q || "").trim())
+    .filter((q) => q && !isLegacySuggestion(q));
+
+  const newQuestions = await generateLlmSuggestedQuestions(newlyIndexedChunks, {
+    existingQuestions: existingValid,
+    targetCount,
+    docTitle: doc.fileName || doc.name || "document.pdf",
+  });
+
+  const seen = new Set(existingValid.map((q) => q.toLowerCase()));
+  const uniqueNew = newQuestions.filter((q) => {
+    const key = q.trim().toLowerCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  const merged = [...existingValid, ...uniqueNew];
+  doc.suggestedQuestions = merged;
+  await doc.save();
+  return merged;
+}
 
 const isRetryableCloudinaryError = (error) => {
   const status = Number(error?.http_code || error?.status || error?.statusCode || 0);
@@ -651,10 +631,10 @@ const processDocumentInBackground = async ({
       await DocumentChunk.insertMany(docsToSave.slice(i, i + 150), { ordered: false });
     }
 
-    // 6. Generate 4-5 suggested questions from the initial representative chunks (never fails indexing)
-    const suggestedQuestions = await generateSuggestedQuestionsForChunks(
-      chunkDescriptors.slice(0, 6),
-      safeFileName,
+    // 6. Generate 4 natural LLM-written suggested questions from body chunks (never fails indexing)
+    const suggestedQuestions = await generateLlmSuggestedQuestions(
+      chunkDescriptors,
+      { existingQuestions: [], targetCount: 4, docTitle: safeFileName },
     );
 
     await Document.findByIdAndUpdate(parentDocId, {
@@ -755,8 +735,12 @@ export const uploadAndProcessPDF = async (req, res) => {
 
     const quota = await getUserQuotaStatus(user);
     const incomingFileSize = req.file.size || req.file.buffer?.length || 0;
+    const isUnlimited = user.planTier === "unlimited";
+    const maxDocuments = Number(user.limits?.maxDocuments || 0);
+    const maxDocumentSizeMb = Number(user.limits?.maxDocumentSizeMb || 0);
+    const maxFileSizeBytes = maxDocumentSizeMb * 1024 * 1024;
 
-    if (quota.documents.used >= quota.documents.limit) {
+    if (!isUnlimited && quota.documents.used >= maxDocuments) {
       return res.status(403).json({
         success: false,
         error: "Document limit reached for your plan. Delete an old PDF or upgrade your plan.",
@@ -765,7 +749,16 @@ export const uploadAndProcessPDF = async (req, res) => {
       });
     }
 
-    if (quota.storage.usedBytes + incomingFileSize > quota.storage.limitBytes) {
+    if (!isUnlimited && maxFileSizeBytes > 0 && incomingFileSize > maxFileSizeBytes) {
+      return res.status(403).json({
+        success: false,
+        error: `File exceeds the ${maxDocumentSizeMb} MB per-document limit for your plan.`,
+        message: `File exceeds the ${maxDocumentSizeMb} MB per-document limit for your plan.`,
+        quota,
+      });
+    }
+
+    if (!isUnlimited && quota.storage.limitBytes > 0 && quota.storage.usedBytes + incomingFileSize > quota.storage.limitBytes) {
       return res.status(403).json({
         success: false,
         error: "Storage quota exceeded. Free up space in My Documents to upload this file.",
@@ -973,9 +966,26 @@ export const expandVectorTier = async (req, res) => {
     doc.indexingProgress = endPage >= totalPages ? 100 : targetProgress;
     await doc.save();
 
+    if (docsToSave.length > 0) {
+      await appendBatchSuggestedQuestions(doc._id, docsToSave, 4).catch((err) => {
+        logger.warn("append_batch_suggestions_failed", {
+          documentId: String(doc._id),
+          error: err?.message,
+        });
+      });
+    }
+
+    const refreshedDoc = await Document.findById(doc._id);
+    const docPayload = refreshedDoc ? refreshedDoc.toObject() : doc.toObject();
+    const totalPoolSize = Array.isArray(docPayload.suggestedQuestions)
+      ? docPayload.suggestedQuestions.length
+      : 0;
+    docPayload.suggestedQuestions = selectFourQuestions(docPayload.suggestedQuestions);
+
     return res.status(200).json({
       message: `Expanded index to ${doc.vectorTier} (${endPage}/${totalPages} pages, +${docsToSave.length} chunks).`,
-      document: doc,
+      document: docPayload,
+      totalPoolSize,
     });
   } catch (error) {
     logger.error("expand_vector_tier_failed", { error: error.message });
@@ -1012,13 +1022,25 @@ export const getDocumentSuggestions = async (req, res) => {
       return res.status(404).json({ message: "Document not found." });
     }
 
-    if (Array.isArray(doc.suggestedQuestions) && doc.suggestedQuestions.length > 0) {
-      return res.status(200).json({ suggestedQuestions: doc.suggestedQuestions });
+    const existingQuestions = Array.isArray(doc.suggestedQuestions)
+      ? doc.suggestedQuestions
+      : [];
+    const hasLegacyTemplate = existingQuestions.some((q) => isLegacySuggestion(q));
+    const validQuestions = existingQuestions
+      .map((q) => String(q || "").trim())
+      .filter((q) => q && !isLegacySuggestion(q));
+
+    if (validQuestions.length > 0 && !hasLegacyTemplate) {
+      return res.status(200).json({
+        suggestedQuestions: selectFourQuestions(validQuestions, req.query?.offset),
+        totalPoolSize: validQuestions.length,
+      });
     }
 
-    const chunks = await DocumentChunk.find({
+    let chunks = await DocumentChunk.find({
       documentId: doc._id,
       userId: req.user._id,
+      "metadata.pageNumber": { $gte: 3 },
     })
       .sort({ "metadata.pageNumber": 1, _id: 1 })
       .limit(6)
@@ -1026,20 +1048,35 @@ export const getDocumentSuggestions = async (req, res) => {
       .lean();
 
     if (!chunks || chunks.length === 0) {
-      return res.status(200).json({ suggestedQuestions: [] });
+      chunks = await DocumentChunk.find({
+        documentId: doc._id,
+        userId: req.user._id,
+      })
+        .sort({ "metadata.pageNumber": 1, _id: 1 })
+        .limit(6)
+        .select("text metadata")
+        .lean();
     }
 
-    const suggestedQuestions = await generateSuggestedQuestionsForChunks(
-      chunks,
-      doc.fileName || doc.name || "document.pdf",
-    );
+    if (!chunks || chunks.length === 0) {
+      return res.status(200).json({ suggestedQuestions: [], totalPoolSize: 0 });
+    }
+
+    const freshQuestions = await generateLlmSuggestedQuestions(chunks, {
+      existingQuestions: [],
+      targetCount: 4,
+      docTitle: doc.fileName || doc.name || "document.pdf",
+    });
 
     await Document.updateOne(
       { _id: doc._id, userId: req.user._id },
-      { $set: { suggestedQuestions } },
+      { $set: { suggestedQuestions: freshQuestions } },
     );
 
-    return res.status(200).json({ suggestedQuestions });
+    return res.status(200).json({
+      suggestedQuestions: freshQuestions.slice(0, 4),
+      totalPoolSize: freshQuestions.length,
+    });
   } catch (error) {
     logger.error("get_document_suggestions_failed", { error: error.message });
     return res.status(500).json({ message: "Failed to generate suggested questions." });

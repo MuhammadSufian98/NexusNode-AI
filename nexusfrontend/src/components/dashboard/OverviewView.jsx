@@ -180,10 +180,15 @@ export function OverviewView() {
           className="lg:col-span-8 rounded-xl p-6 bg-surface border border-border-subtle relative overflow-hidden flex flex-col justify-between shadow-xs min-h-[190px]"
         >
           <div className="relative z-10">
-            {/* Eyebrow Pill */}
-            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-[0.02em] text-accent bg-accent-soft border border-accent/20 px-2.5 py-0.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-              <span>Hybrid Vector + RRF • Ready</span>
+            {/* Eyebrow Pill & Plan Tier */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tracking-[0.02em] text-accent bg-accent-soft border border-accent/20 px-2.5 py-0.5 rounded-full">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                <span>Hybrid Vector + RRF • Ready</span>
+              </div>
+              <span className="font-mono text-[11px] font-medium uppercase tracking-[0.04em] text-text-secondary bg-surface-elevated border border-border-subtle px-2.5 py-0.5 rounded-full">
+                {user?.planTier || "free"} Plan
+              </span>
             </div>
 
             {/* Headline & Subtitle */}

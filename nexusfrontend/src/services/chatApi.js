@@ -32,6 +32,9 @@ export async function streamChatMessage({
   documentIds,
   groupId,
   workspaceId,
+  searchMode = "pdf",
+  conversationType,
+  originMessageId,
   onMeta,
   onCitations,
   onToken,
@@ -60,11 +63,18 @@ export async function streamChatMessage({
     prompt: message,
     conversationId,
     sessionId: conversationId,
-    documentId: targetDocId,
+    ...(targetDocId
+      ? {
+          documentId: targetDocId,
+          workspace_id: targetDocId,
+          workspaceId: targetDocId,
+        }
+      : {}),
     ...(normalizedDocIds ? { documentIds: normalizedDocIds } : {}),
     ...(groupId ? { groupId } : {}),
-    workspace_id: targetDocId,
-    workspaceId: targetDocId,
+    searchMode,
+    ...(conversationType ? { conversationType } : {}),
+    ...(originMessageId ? { originMessageId } : {}),
   };
 
   try {
@@ -107,7 +117,7 @@ export async function streamChatMessage({
         onCitationsVerified?.(citations, fallbackData.assistantMessage?.id);
       }
       if (onToken) onToken(answer, answer);
-      if (onDone) onDone();
+      if (onDone) onDone(fallbackData);
       if (onComplete) onComplete(answer, fallbackData);
       return answer;
     }
@@ -137,7 +147,7 @@ export async function streamChatMessage({
         onCitationsVerified?.(citations, data.assistantMessage?.id);
       }
       if (onToken) onToken(answer, answer);
-      if (onDone) onDone();
+      if (onDone) onDone(data);
       if (onComplete) onComplete(answer, data);
       return answer;
     }
@@ -289,7 +299,7 @@ export async function streamChatMessage({
  * Send a chat message or prompt to RAG endpoint (backward-compatible wrapper)
  */
 export async function sendMessage(
-  { message, conversationId, documentId, signal },
+  { message, conversationId, documentId, searchMode = "pdf", signal },
   config = {}
 ) {
   const payload = {
@@ -298,6 +308,7 @@ export async function sendMessage(
     conversationId,
     sessionId: conversationId,
     documentId,
+    searchMode,
     workspace_id: documentId,
   };
 
@@ -317,9 +328,16 @@ export async function createConversation(
   extra = {}
 ) {
   const payload = {
-    documentId,
-    workspace_id: documentId,
+    ...(documentId ? { documentId, workspace_id: documentId } : {}),
     title,
+    ...(extra?.conversationType
+      ? { conversationType: extra.conversationType, type: extra.conversationType }
+      : {}),
+    ...(extra?.originConversationId ? { originConversationId: extra.originConversationId } : {}),
+    ...(extra?.originDocumentId ? { originDocumentId: extra.originDocumentId } : {}),
+    ...(extra?.originDocumentName ? { originDocumentName: extra.originDocumentName } : {}),
+    ...(extra?.originConversationTitle ? { originConversationTitle: extra.originConversationTitle } : {}),
+    ...(extra?.originMessageId ? { originMessageId: extra.originMessageId } : {}),
     ...(Array.isArray(extra?.documentIds) && extra.documentIds.length > 0
       ? { documentIds: extra.documentIds }
       : {}),
@@ -330,10 +348,13 @@ export async function createConversation(
 }
 
 /**
- * Fetch all conversations, optionally filtered by documentId
+ * Fetch all conversations, optionally filtered by documentId or type
  */
-export async function getConversations(documentId, config = {}) {
-  const params = documentId ? { documentId } : {};
+export async function getConversations(documentId, config = {}, extra = {}) {
+  const params = {
+    ...(documentId ? { documentId } : {}),
+    ...(extra?.type ? { type: extra.type } : {}),
+  };
   return getRequest("/api/chat/conversations", params, config);
 }
 

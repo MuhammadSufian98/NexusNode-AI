@@ -155,6 +155,36 @@ const userSchema = new mongoose.Schema(
       enum: ["free", "pro", "enterprise"],
       default: "free",
     },
+    planTier: {
+      type: String,
+      enum: ["standard", "pro", "unlimited"],
+      required: true,
+    },
+    limits: {
+      dailyTokenLimit: { type: Number, required: true },
+      maxDocuments: { type: Number, required: true },
+      maxDocumentSizeMb: { type: Number, required: true },
+      maxDocumentGroups: { type: Number, required: true },
+      maxDailyWebSearches: { type: Number, required: true },
+      maxMessagesPerConversation: { type: Number, required: true },
+    },
+    features: {
+      allowWebFallback: { type: Boolean, required: true },
+      allowMultiPdfGroups: { type: Boolean, required: true },
+      allowExport: { type: Boolean, required: true },
+    },
+    tokensUsedToday: {
+      type: Number,
+      default: 0,
+    },
+    webSearchesUsedToday: {
+      type: Number,
+      default: 0,
+    },
+    dailyUsageDate: {
+      type: String,
+      default: "",
+    },
     usage: {
       tokensUsedThisMonth: {
         type: Number,
