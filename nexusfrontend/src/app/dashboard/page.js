@@ -50,11 +50,6 @@ import { CompanionProvider } from "@/components/companion";
 import { NEXUS_COMPANION_LINES } from "./nexusCompanionLines";
 import dynamic from "next/dynamic";
 
-const StudyExamStudio = dynamic(
-  () => import("@/components/studio/StudyExamStudio"),
-  { ssr: false }
-);
-
 const BlobCompanion = dynamic(
   () => import("@/components/companion").then((m) => m.BlobCompanion),
   { ssr: false }
@@ -220,11 +215,6 @@ export default function Dashboard() {
         return {
           title: "AI Chat",
           subtitle: "Ask questions grounded in your uploaded PDFs",
-        };
-      case "studio":
-        return {
-          title: "Study & Exam Studio",
-          subtitle: "Author exams, flashcards, quizzes, and cross-paper syntheses",
         };
       case "documents":
         return {
@@ -619,40 +609,8 @@ export default function Dashboard() {
             </WorkspaceErrorBoundary>
           </div>
 
-          {/* 2. STUDY & EXAM STUDIO (LOCKED NON-SCROLLING EDITORIAL WORKBENCH) */}
-          {activeSection === "studio" && (
-            <div className="flex flex-col flex-1 min-h-0 h-full w-full overflow-hidden">
-              <WorkspaceErrorBoundary>
-                <StudyExamStudio
-                  readyDocuments={documents.filter(
-                    (d) => d.status === "ready" || d.status === "completed" || !d.status
-                  )}
-                  user={user}
-                  onJumpToPage={(pageNumber, docId) => {
-                    const ready = documents.filter(
-                      (d) => d.status === "ready" || d.status === "completed" || !d.status
-                    );
-                    const targetDoc =
-                      ready.find((d) => String(d.id || d._id) === String(docId)) ||
-                      ready[0];
-                    if (targetDoc) {
-                      selectDocument(targetDoc);
-                    }
-                    openCitationPreview({
-                      documentId: docId || targetDoc?.id || targetDoc?._id,
-                      fileName: targetDoc?.name,
-                      pageNumber: pageNumber || 1,
-                      pageCount: targetDoc?.pages || targetDoc?.totalPageCount,
-                    });
-                    navigateToPage("chat");
-                  }}
-                />
-              </WorkspaceErrorBoundary>
-            </div>
-          )}
-
-          {/* 3. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS, OVERVIEW) */}
-          {activeSection !== "chat" && activeSection !== "studio" && (
+          {/* 2. DOCKED VIEWS CONTAINER (DOCUMENTS, PROFILE, SETTINGS, OVERVIEW) */}
+          {activeSection !== "chat" && (
             <div
               className="flex-1 min-h-0 w-full relative overflow-y-auto overscroll-contain custom-scrollbar rounded-2xl border border-border-subtle bg-surface shadow-xs"
               style={{ willChange: "scroll-position" }}

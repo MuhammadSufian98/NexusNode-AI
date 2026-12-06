@@ -7,7 +7,6 @@ import {
   LayoutDashboard,
   MessageSquare,
   FileText,
-  GraduationCap,
   Settings,
   User,
   LogOut,
@@ -21,7 +20,6 @@ import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 const sidebarItems = [
   { key: "overview", icon: LayoutDashboard, label: "Overview" },
   { key: "chat", icon: MessageSquare, label: "AI Chat" },
-  { key: "studio", icon: GraduationCap, label: "Study Studio" },
   { key: "documents", icon: FileText, label: "My Documents" },
   { key: "settings", icon: Settings, label: "Settings" },
 ];
@@ -133,14 +131,7 @@ function SidebarBody({
               whileHover={{ x: isCollapsed ? 0 : 2 }}
               whileTap={{ scale: 0.98 }}
               transition={{ duration: 0.14, ease: "easeOut" }}
-              data-nexo-target={item.key === "studio" ? "study-studio" : undefined}
-              data-tour-target={
-                item.key === "chat"
-                  ? "nav-chat"
-                  : item.key === "studio"
-                    ? "study-studio"
-                    : undefined
-              }
+              data-tour-target={item.key === "chat" ? "nav-chat" : undefined}
               onClick={() => {
                 onNavigate(item.key);
                 if (isMobile) setSidebarOpen(false);

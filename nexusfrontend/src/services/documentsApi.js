@@ -75,51 +75,6 @@ export async function fetchDocumentTree(id, config = {}, options = {}) {
 }
 
 /**
- * Fetch role-adaptive AI Research Companion & Study Studio payload for a document
- * @param {string} id - Document ID
- * @param {object} [config={}]
- * @param {{ role?: string, refresh?: boolean }} [options={}]
- * @returns {Promise<any>}
- */
-export async function fetchDocumentCompanion(id, config = {}, options = {}) {
-  const params = {
-    ...(options?.role ? { role: options.role } : {}),
-    ...(options?.refresh ? { refresh: "true" } : {}),
-  };
-  return getRequest(`/api/documents/${id}/companion`, params, config);
-}
-
-/**
- * Generate Study & Exam Studio content across all or selected documents
- * @param {object} payload
- * @param {object} [config={}]
- * @returns {Promise<any>}
- */
-export async function generateStudyStudio(payload, config = {}) {
-  return postRequest("/api/documents/studio/generate", payload, config);
-}
-
-/**
- * Fetch saved Study & Exam Studio artifact history
- * @param {object} [params={}]
- * @param {object} [config={}]
- * @returns {Promise<any>}
- */
-export async function fetchStudyStudioHistory(params = {}, config = {}) {
-  return getRequest("/api/documents/studio/history", params, config);
-}
-
-/**
- * Delete a saved Study & Exam Studio artifact by ID
- * @param {string} id
- * @param {object} [config={}]
- * @returns {Promise<any>}
- */
-export async function deleteStudyStudioArtifact(id, config = {}) {
-  return deleteRequest(`/api/documents/studio/history/${id}`, config);
-}
-
-/**
  * Get authenticated PDF streaming proxy URL for a document
  * @param {string} id - Document ID
  * @returns {string}
@@ -168,10 +123,6 @@ export const documentsApi = {
   expandVectorTier,
   fetchDocumentSuggestions,
   fetchDocumentTree,
-  fetchDocumentCompanion,
-  generateStudyStudio,
-  fetchStudyStudioHistory,
-  deleteStudyStudioArtifact,
   getDocumentPdfStreamUrl,
   fetchDocumentGroups,
   createDocumentGroup,

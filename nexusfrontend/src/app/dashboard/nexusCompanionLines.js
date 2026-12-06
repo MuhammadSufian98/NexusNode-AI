@@ -6,7 +6,6 @@ export const NEXUS_COMPANION_LINES = {
       "If a PDF has 200 pages, I only break a tiny sweat.",
       "Have you checked the Structure Tree yet? It's basically X-ray vision.",
       "Fun fact: every citation here maps back to an exact page!",
-      "Need flashcards? Study Studio builds them in seconds.",
     ],
     scholar: [
       "Page-verified provenance is the foundation of rigorous synthesis.",
@@ -29,12 +28,10 @@ export const NEXUS_COMPANION_LINES = {
     playful: [
       "Ooh, \"{label}\" looks juicy—want me to map its topic tree?",
       "\"{label}\" is indexed, chunked, and waiting for your toughest question.",
-      "Want flashcards from \"{label}\"? Study Studio's got your back!",
     ],
     scholar: [
       "\"{label}\" is indexed for exact page-level citation retrieval.",
       "Inspect \"{label}\" in Structure Tree to review its thematic hierarchy.",
-      "Select \"{label}\" in Study Studio to author a grounded exam or brief.",
     ],
     aggressive: [
       "Click \"{label}\" already—I didn't chunk all those pages for nothing!",
@@ -50,11 +47,6 @@ export const NEXUS_COMPANION_LINES = {
       "Indexed & chunked locally! Try clicking Structure Tree.",
       "PDF locked and loaded—every page is ready for citations!",
       "Vector index complete! Ask me anything about your new PDF.",
-    ],
-    studioReady: [
-      "Fresh study deck ready! Want to export it as PDF?",
-      "Studio pack generated! Every item traces back to your PDFs.",
-      "All set! Check the export bar for PDF, Markdown, or CSV.",
     ],
     ragAbstention: [
       "Zero hallucinations—that topic isn't in your PDFs!",
