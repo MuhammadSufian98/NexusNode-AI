@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
+  ShieldCheck,
 } from "lucide-react";
 import { useDocumentStore, useAuth } from "@/store";
 import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
@@ -20,6 +21,7 @@ import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 const sidebarItems = [
   { key: "overview", icon: LayoutDashboard, label: "Overview" },
   { key: "chat", icon: MessageSquare, label: "AI Chat" },
+  { key: "auditor", icon: ShieldCheck, label: "Claim Auditor" },
   { key: "documents", icon: FileText, label: "My Documents" },
   { key: "settings", icon: Settings, label: "Settings" },
 ];

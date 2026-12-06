@@ -2,7 +2,7 @@
 
 import { create } from "zustand";
 
-export const VALID_PAGES = ["overview", "chat", "studio", "documents", "profile", "settings"];
+export const VALID_PAGES = ["overview", "chat", "auditor", "studio", "documents", "profile", "settings"];
 
 // Deterministic initial page for SSR/client hydration parity; syncFromUrl() updates on mount.
 const initialPage = "chat";
@@ -62,6 +62,15 @@ export const useUiStore = create((set, get) => ({
       isPdfFocusMode: false,
       pdfPreview: { ...state.pdfPreview, isOpen: false },
     })),
+
+  // Live Claim & Citation Auditor Handoff State
+  pendingAuditPayload: null,
+  setPendingAuditPayload: (payload) => set({ pendingAuditPayload: payload }),
+  clearPendingAuditPayload: () => set({ pendingAuditPayload: null }),
+  triggerClaimAudit: (payload) => {
+    set({ pendingAuditPayload: payload });
+    get().navigateToPage("auditor");
+  },
 
   // Navigation Actions
   setActiveSection: (section) => get().navigateToPage(section),

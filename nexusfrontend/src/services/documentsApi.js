@@ -112,6 +112,16 @@ export async function deleteDocumentGroup(groupId, config = {}) {
   return deleteRequest(`/api/rag/groups/${groupId}`, config);
 }
 
+/**
+ * Audit claims in a draft text against selected PDFs
+ * @param {{ text: string, documentIds?: string[] }} payload
+ * @param {object} [config={}]
+ * @returns {Promise<{ trustScore: number, summary: string, claims: Array, latencyMs: number }>}
+ */
+export async function auditClaims(payload, config = {}) {
+  return postRequest("/api/documents/audit-claims", payload, config);
+}
+
 // Aliases for compatibility
 export const getDocuments = fetchDocuments;
 
@@ -127,6 +137,7 @@ export const documentsApi = {
   fetchDocumentGroups,
   createDocumentGroup,
   deleteDocumentGroup,
+  auditClaims,
 };
 
 export const ragApi = documentsApi;

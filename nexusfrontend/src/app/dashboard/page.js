@@ -21,6 +21,7 @@ import {
   Sparkles,
   Command,
   LayoutDashboard,
+  ShieldCheck,
 } from "lucide-react";
 
 import { Toaster } from "react-hot-toast";
@@ -60,6 +61,16 @@ const GuidedTourOverlay = dynamic(
   { ssr: false }
 );
 
+const ClaimAuditorWorkspace = dynamic(
+  () => import("@/components/auditor/ClaimAuditorWorkspace"),
+  { ssr: false }
+);
+
+const InlinePdfPreviewPane = dynamic(
+  () => import("@/components/dashboard/InlinePdfPreviewPane"),
+  { ssr: false }
+);
+
 export default function Dashboard() {
   const router = useRouter();
   const activeSection = useUiStore((state) => state.activeSection);
@@ -68,6 +79,8 @@ export default function Dashboard() {
   const sidebarOpen = useUiStore((state) => state.sidebarOpen);
   const setSidebarOpen = useUiStore((state) => state.setSidebarOpen);
   const isPdfFocusMode = useUiStore((state) => state.isPdfFocusMode);
+  const pdfPreview = useUiStore((state) => state.pdfPreview);
+  const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
 
   const isUploading = useDocumentStore((state) => state.isUploading);
   const setIsUploading = useDocumentStore((state) => state.setIsUploading);
@@ -215,6 +228,11 @@ export default function Dashboard() {
         return {
           title: "AI Chat",
           subtitle: "Ask questions grounded in your uploaded PDFs",
+        };
+      case "auditor":
+        return {
+          title: "Claim Auditor",
+          subtitle: "Verify claims & citations against your indexed PDFs",
         };
       case "documents":
         return {
@@ -536,6 +554,7 @@ export default function Dashboard() {
                   {[
                     { key: "overview", icon: LayoutDashboard, label: "Workspace Overview", desc: "Live intelligence telemetry and workspace activity" },
                     { key: "chat", icon: MessageSquare, label: "AI Chat", desc: "Ask questions grounded in your PDFs" },
+                    { key: "auditor", icon: ShieldCheck, label: "Claim Auditor", desc: "Verify claims & citations against your PDFs" },
                     { key: "documents", icon: FileText, label: "My Documents", desc: "View and manage indexed PDF library" },
                     { key: "profile", icon: User, label: "Profile & Preferences", desc: "Identity, profession, and security credentials" },
                     { key: "settings", icon: Settings, label: "API & Settings", desc: "Search engine models and API keys" },
@@ -617,6 +636,9 @@ export default function Dashboard() {
               data-lenis-prevent
             >
               <AnimatePresence mode="wait">
+                {activeSection === "auditor" && (
+                  <ClaimAuditorWorkspace key="auditor" />
+                )}
                 {activeSection === "documents" && (
                   <DocumentsView
                     key="documents"
@@ -635,6 +657,18 @@ export default function Dashboard() {
           )}
         </section>
       </main>
+
+      {/* PDF CITATION PREVIEW MODAL FOR CLAIM AUDITOR / NON-CHAT VIEWS */}
+      {activeSection !== "chat" && pdfPreview?.isOpen && pdfPreview?.activeCitation && (
+        <div className="fixed inset-0 z-[75] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center">
+          <div className="w-full max-w-4xl h-[90dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0">
+            <InlinePdfPreviewPane
+              citation={pdfPreview.activeCitation}
+              onClose={closeCitationPreview}
+            />
+          </div>
+        </div>
+      )}
 
       {/* ========================================================= */}
       {/* CORNER UPLOADING STATUS CARD                              */}

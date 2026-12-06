@@ -41,6 +41,7 @@ import {
   Globe,
   ExternalLink,
   Network,
+  ShieldCheck,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
@@ -574,6 +575,7 @@ const MessageBubble = React.memo(
     activeWordIndex = -1,
     speechRenderNodes = EMPTY_ARRAY,
     onToggleSpeech,
+    onAuditAnswer,
   }) => {
     const isUser = msg.role === "user";
     const [copied, setCopied] = useState(false);
@@ -1089,6 +1091,19 @@ const MessageBubble = React.memo(
                 />
               )}
 
+              {onAuditAnswer && Boolean((msg.content || "").trim()) && (
+                <button
+                  type="button"
+                  onClick={() => onAuditAnswer(msg.content)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-[#D95D39]/10 text-text-muted hover:text-[#D95D39] border border-transparent hover:border-[#D95D39]/25 text-[11px] font-medium transition-colors cursor-pointer"
+                  title="Verify every claim in this answer against your PDFs"
+                  aria-label="Audit Answer"
+                >
+                  <ShieldCheck size={12} />
+                  <span>Audit Answer</span>
+                </button>
+              )}
+
               <span className="font-mono text-[9px] text-text-muted ml-1">
                 {msg.createdAt
                   ? new Date(msg.createdAt).toLocaleTimeString([], {
@@ -1189,6 +1204,7 @@ export function ChatView() {
   const pdfPreview = useUiStore((state) => state.pdfPreview);
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
+  const triggerClaimAudit = useUiStore((state) => state.triggerClaimAudit);
   const isTutorialActive = useUiStore((state) => state.isTutorialActive);
 
   const isUnlimitedPlan = user?.planTier === "unlimited";
@@ -1254,6 +1270,19 @@ export function ChatView() {
       : selectedDocument
       ? 1
       : 0;
+
+  const activeScopeDocumentIds = useMemo(() => {
+    if (selectedDocumentIds.length > 0) {
+      return selectedDocumentIds.map(String);
+    }
+    if (activeGroup?.documentIds?.length > 0) {
+      return activeGroup.documentIds.map(String);
+    }
+    if (selectedDocument) {
+      return [String(selectedDocument.id || selectedDocument._id)];
+    }
+    return readyDocuments.map((d) => String(d.id || d._id));
+  }, [selectedDocumentIds, activeGroup, selectedDocument, readyDocuments]);
 
   const activeScopeLabel = useMemo(() => {
     if (activeGroup) {
@@ -2855,6 +2884,13 @@ export function ChatView() {
                     onTypingComplete={markMessageDone}
                     onBranchToWebSearch={handleBranchToWebSearch}
                     onOpenLinkedWebConversation={openLinkedWebConversation}
+                    onAuditAnswer={(content) =>
+                      triggerClaimAudit({
+                        text: content,
+                        documentIds: activeScopeDocumentIds,
+                        autoRun: true,
+                      })
+                    }
                     allowWebFallback={allowWebFallback}
                     allowExport={allowExport}
                     isProcessing={isProcessing}
