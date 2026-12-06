@@ -6,6 +6,7 @@ import { documentsApi } from "@/services/documentsApi";
 import { triggerNexoReaction } from "@/lib/nexoEvents";
 import { formatDocument, createInitialDocument } from "@/types/schemas";
 import { normalizeMathGlyphs } from "@/utils/chatUtils";
+import { useUiStore } from "./useUiStore";
 
 /**
  * Domain store for Document Vault operations
@@ -158,6 +159,9 @@ export const useDocumentStore = create((set, get) => ({
       const mapped = docsArray.map((doc) => formatDocument(doc));
 
       set((state) => {
+        if (useUiStore.getState().isTutorialActive) {
+          return { isLoading: false };
+        }
         // Preserve in-flight local uploading placeholders so background uploads survive refreshes/polling
         const activeUploading = (state.documents || []).filter(
           (d) =>

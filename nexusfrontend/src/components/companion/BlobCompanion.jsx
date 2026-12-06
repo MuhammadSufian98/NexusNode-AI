@@ -50,8 +50,14 @@ function getSafeBounds(winW, winH, size, padding) {
   return { minX, maxX, minY, maxY };
 }
 
+function getResponsiveOrbSize(winW) {
+  if (winW < 640) return 74;
+  if (winW <= 1360) return 86;
+  return 104;
+}
+
 export default function BlobCompanion({
-  size = 108,
+  size: sizeOverride = null,
   boundaryPadding = DEFAULT_BOUNDARY_PADDING,
   initialCorner = "bottom-right",
   enableHoverSensor = true,
@@ -64,12 +70,19 @@ export default function BlobCompanion({
     () => false
   );
 
+  const [responsiveSize, setResponsiveSize] = useState(() =>
+    typeof window !== "undefined" ? getResponsiveOrbSize(window.innerWidth) : 86
+  );
+  const size = sizeOverride ?? responsiveSize;
+
   const {
     name,
     config,
     dialogueOverrides,
     onStartTour,
     spotlightTarget: ctxSpotlightTarget,
+    tourBubble,
+    isTourLocked: ctxIsTourLocked,
     setPersonality,
     setSkin,
     toggleIdleThoughts,
@@ -203,6 +216,13 @@ export default function BlobCompanion({
   );
 
   const activeSpotlight = spotlightTarget || ctxSpotlightTarget;
+  const isTourLocked = Boolean(ctxIsTourLocked || activeSpotlight?.active || tourBubble);
+
+  useEffect(() => {
+    if (isTourLocked) {
+      setIsMenuOpen(false);
+    }
+  }, [isTourLocked]);
 
   // Update Spotlight Beam Rig geometry & eye aim direction
   useEffect(() => {
@@ -298,10 +318,35 @@ export default function BlobCompanion({
     };
   }, []);
 
-  // Continuous window-wide mouse tracking (updates cursorRef at 60fps with zero re-renders)
+  // Continuous window-wide mouse tracking (or locked gaze onto spotlightTarget during tutorial)
   useEffect(() => {
     if (!mounted || config.isSleeping) return;
+
+    if (isTourLocked && activeSpotlight?.active) {
+      let rafId = null;
+      const syncLockedGaze = () => {
+        const rect = orbRef.current?.getBoundingClientRect();
+        if (rect && rect.width >= 10) {
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          const targetCx = activeSpotlight.x + (activeSpotlight.width || 0) / 2;
+          const targetCy = activeSpotlight.y + (activeSpotlight.height || 0) / 2;
+          const dx = targetCx - cx;
+          const dy = targetCy - cy;
+          const dist = Math.hypot(dx, dy) || 1;
+          const normX = Math.max(-1, Math.min(1, dx / Math.max(140, dist)));
+          const normY = Math.max(-1, Math.min(1, -dy / Math.max(140, dist)));
+          cursorRef.current = { x: normX, y: normY };
+          spotlightDirRef.current = { x: normX, y: normY, active: true };
+        }
+        rafId = requestAnimationFrame(syncLockedGaze);
+      };
+      rafId = requestAnimationFrame(syncLockedGaze);
+      return () => cancelAnimationFrame(rafId);
+    }
+
     const handleCursorMove = (e) => {
+      if (isTourLocked) return;
       const rect = orbRef.current?.getBoundingClientRect();
       if (!rect || rect.width < 10) return;
       const cx = rect.left + rect.width / 2;
@@ -316,13 +361,18 @@ export default function BlobCompanion({
     };
     window.addEventListener("pointermove", handleCursorMove, { passive: true });
     return () => window.removeEventListener("pointermove", handleCursorMove);
-  }, [mounted, config.isSleeping]);
+  }, [mounted, config.isSleeping, isTourLocked, activeSpotlight]);
 
-  // Measure viewport & enforce safe-zone
+  // Measure viewport, adapt responsive orb size, & enforce safe-zone on resize
   useEffect(() => {
     if (!mounted) return;
     const updateBounds = (isInitial = false) => {
-      const b = getSafeBounds(window.innerWidth, window.innerHeight, size, mergedPadding);
+      const nextSize =
+        sizeOverride ?? getResponsiveOrbSize(window.innerWidth);
+      if (sizeOverride == null) {
+        setResponsiveSize(nextSize);
+      }
+      const b = getSafeBounds(window.innerWidth, window.innerHeight, nextSize, mergedPadding);
       setBounds(b);
       if (isInitial) {
         x.set(initialCorner === "bottom-left" ? b.minX : b.maxX);
@@ -342,7 +392,7 @@ export default function BlobCompanion({
     };
   }, [
     mounted,
-    size,
+    sizeOverride,
     initialCorner,
     mergedPadding.top,
     mergedPadding.right,
@@ -515,7 +565,7 @@ export default function BlobCompanion({
 
   // Global Pointer Hover Sensor (450ms dwell debounce, >= 6s cooldown)
   useEffect(() => {
-    if (!mounted || config.isSleeping || !enableHoverSensor || !config.hoverReactionsEnabled) return;
+    if (!mounted || config.isSleeping || !enableHoverSensor || !config.hoverReactionsEnabled || isTourLocked) return;
 
     const handlePointerMove = (e) => {
       if (isDraggingRef.current) return;
@@ -595,6 +645,7 @@ export default function BlobCompanion({
     config.hoverReactionsEnabled,
     enableHoverSensor,
     isMenuOpen,
+    isTourLocked,
     size,
     x,
     y,
@@ -603,7 +654,7 @@ export default function BlobCompanion({
 
   // Periodic Idle Thoughts (every 18–28s)
   useEffect(() => {
-    if (!mounted || config.isSleeping || !enableIdleThoughts || !config.idleThoughtsEnabled) return;
+    if (!mounted || config.isSleeping || !enableIdleThoughts || !config.idleThoughtsEnabled || isTourLocked) return;
     let timerId = null;
 
     const scheduleNext = () => {
@@ -663,6 +714,77 @@ export default function BlobCompanion({
     });
   };
 
+function rectsOverlap(a, b, pad = 10) {
+  if (!a || !b) return false;
+  return !(
+    a.right + pad < b.left ||
+    a.left - pad > b.right ||
+    a.bottom + pad < b.top ||
+    a.top - pad > b.bottom
+  );
+}
+
+function computeTourBubbleCoords(orbX, orbY, size, targetRect) {
+  const winW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const winH = typeof window !== "undefined" ? window.innerHeight : 800;
+  const bw = 320; // w-80
+  const bh = 215; // estimated height
+  const gap = 14;
+
+  const candidates = [
+    // Right of Nexo
+    { left: orbX + size + gap, top: Math.max(16, Math.min(winH - bh - 16, orbY - 12)) },
+    // Left of Nexo
+    { left: orbX - bw - gap, top: Math.max(16, Math.min(winH - bh - 16, orbY - 12)) },
+    // Below Nexo
+    { left: Math.max(16, Math.min(winW - bw - 16, orbX + size / 2 - bw / 2)), top: orbY + size + gap },
+    // Above Nexo
+    { left: Math.max(16, Math.min(winW - bw - 16, orbX + size / 2 - bw / 2)), top: orbY - bh - gap },
+  ];
+
+  for (const c of candidates) {
+    const inBounds =
+      c.left >= 12 &&
+      c.left + bw <= winW - 12 &&
+      c.top >= 64 &&
+      c.top + bh <= winH - 12;
+    if (!inBounds) continue;
+    const bubbleRect = { left: c.left, top: c.top, right: c.left + bw, bottom: c.top + bh };
+    if (!rectsOverlap(bubbleRect, targetRect, 14)) {
+      return c;
+    }
+  }
+
+  // Fallback: clamp best candidate inside viewport
+  const fallback = candidates.find(
+    (c) => c.left >= 12 && c.left + bw <= winW - 12 && c.top >= 64 && c.top + bh <= winH - 12
+  ) || {
+    left: Math.max(16, Math.min(winW - bw - 16, orbX - bw - gap)),
+    top: Math.max(64, Math.min(winH - bh - 16, orbY - bh - gap)),
+  };
+  return fallback;
+}
+
+  const [tourBubbleCoords, setTourBubbleCoords] = useState({ left: 24, top: 120 });
+
+  useEffect(() => {
+    if (!tourBubble) return;
+    const syncCoords = () => {
+      setTourBubbleCoords(
+        computeTourBubbleCoords(x.get(), y.get(), size, tourBubble.targetRect || null)
+      );
+    };
+    syncCoords();
+    const unsubX = x.on("change", syncCoords);
+    const unsubY = y.on("change", syncCoords);
+    window.addEventListener("resize", syncCoords);
+    return () => {
+      unsubX();
+      unsubY();
+      window.removeEventListener("resize", syncCoords);
+    };
+  }, [tourBubble, size, x, y]);
+
   if (!mounted) return null;
 
   if (config.isSleeping) {
@@ -687,10 +809,16 @@ export default function BlobCompanion({
     );
   }
 
+  const isTourOrSpotActive = Boolean(tourBubble || activeSpotlight?.active);
+
   return (
-    <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden">
-      {/* Volumetric Spotlight Beam Rig (when spotlightTarget is active) */}
-      {beamGeom && (
+    <div
+      className={`fixed inset-0 pointer-events-none overflow-hidden ${
+        isTourOrSpotActive ? "z-[90]" : "z-50"
+      }`}
+    >
+      {/* Volumetric Spotlight Beam Rig (when standalone spotlightTarget is active without tourBubble) */}
+      {beamGeom && !tourBubble && !activeSpotlight?.fromTour && (
         <svg
           className="fixed inset-0 w-full h-full pointer-events-none"
           aria-hidden="true"
@@ -718,7 +846,8 @@ export default function BlobCompanion({
 
       <motion.div
         ref={orbRef}
-        drag={!isMenuOpen}
+        data-companion-orb
+        drag={!isMenuOpen && !isTourLocked}
         dragMomentum
         dragElastic={0.08}
         dragConstraints={{
@@ -731,6 +860,7 @@ export default function BlobCompanion({
           pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
         }}
         onPointerUp={(e) => {
+          if (isTourLocked) return;
           const dist = Math.hypot(
             e.clientX - pointerDownPosRef.current.x,
             e.clientY - pointerDownPosRef.current.y
@@ -817,9 +947,9 @@ export default function BlobCompanion({
           />
         </div>
 
-        {/* Speech / Thought Bubble */}
+        {/* Speech / Thought Bubble (suppressed during active tourBubble) */}
         <AnimatePresence>
-          {bubble?.text && !isMenuOpen && (
+          {bubble?.text && !isMenuOpen && !tourBubble && (
             <motion.div
               initial={{ opacity: 0, y: popoverPlacement.placeBelow ? -6 : 6, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1038,6 +1168,63 @@ export default function BlobCompanion({
                 >
                   <Compass size={12} />
                   <span>Start Interactive Tour</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Unified Companion Tour Bubble (renders in place of idle bubble during guided tour) */}
+        <AnimatePresence mode="wait">
+          {tourBubble && !isMenuOpen && (
+            <motion.div
+              key={`tour-step-${tourBubble.stepIndex}`}
+              initial={{ opacity: 0, y: 6, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              style={{ left: tourBubbleCoords.left, top: tourBubbleCoords.top }}
+              className="fixed z-[92] w-80 pointer-events-auto bg-[#FFFFFF] border border-[#E6E2DA] shadow-[0_20px_50px_rgba(0,0,0,0.45)] rounded-2xl p-4 text-[#1C1917]"
+            >
+              <div className="flex items-center justify-between mb-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FFF1EB] text-[#D95D39] font-mono text-[10px] font-bold uppercase tracking-wider">
+                  <Sparkles size={11} />
+                  <span>
+                    STEP {tourBubble.stepIndex + 1} / {tourBubble.totalSteps}
+                  </span>
+                </span>
+              </div>
+
+              <h3 className="text-sm font-bold text-[#1C1917] mb-1.5">
+                {tourBubble.title}
+              </h3>
+              <p className="text-xs text-[#57534E] leading-relaxed mb-4">
+                {tourBubble.description}
+              </p>
+
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-[#E6E2DA]">
+                <button
+                  type="button"
+                  disabled={tourBubble.stepIndex === 0}
+                  onClick={tourBubble.onBack}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+                    tourBubble.stepIndex === 0
+                      ? "opacity-40 cursor-not-allowed border-[#E6E2DA] text-[#A8A29E]"
+                      : "border-[#E6E2DA] text-[#44403C] hover:bg-[#FAF9F6] cursor-pointer"
+                  }`}
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  onClick={tourBubble.onNext}
+                  className="px-4 py-1.5 rounded-xl bg-[#D95D39] hover:bg-[#C24E2C] text-white text-xs font-semibold cursor-pointer active:scale-95 transition-transform"
+                >
+                  {tourBubble.isLast ? "Finish Tour" : "Next →"}
                 </button>
               </div>
             </motion.div>

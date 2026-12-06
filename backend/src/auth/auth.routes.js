@@ -2,10 +2,13 @@ import express from "express";
 import {
   checkUsername,
   forgotPassword,
+  getMe,
   login,
   logout,
   register,
+  requireAuth,
   resetPassword,
+  updateTutorialFlag,
   verifyEmail,
   verifySignupOtp,
   verifyResetOtp,
@@ -38,6 +41,8 @@ router.post("/verify-signup-otp", authLimiter, verifySignupOtp);
 router.post("/register", authLimiter, register);
 router.post("/login", authLimiter, login);
 router.post("/logout", logout);
+router.get("/me", requireAuth, getMe);
+router.patch("/tutorial", requireAuth, updateTutorialFlag);
 router.post("/forgot-password", passwordResetLimiter, forgotPassword);
 router.post("/verify-reset-otp", passwordResetLimiter, verifyResetOtp);
 router.post("/reset-password", passwordResetLimiter, resetPassword);

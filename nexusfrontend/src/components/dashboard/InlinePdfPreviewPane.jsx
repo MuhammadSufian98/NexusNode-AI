@@ -312,8 +312,8 @@ export default function InlinePdfPreviewPane({
     <div
       className={
         isFocusMode
-          ? "fixed inset-0 z-[200] bg-canvas flex flex-col h-screen w-screen select-none"
-          : "relative flex flex-col h-full w-full bg-surface select-none overflow-hidden"
+          ? "fixed inset-0 z-[200] bg-canvas flex flex-col h-dvh w-full select-none"
+          : "relative flex flex-col h-full min-h-0 w-full bg-surface select-none overflow-hidden"
       }
     >
       {/* Header Bar (hidden in Focus Mode for distraction-free reading) */}

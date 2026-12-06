@@ -82,17 +82,24 @@ const userSchema = new mongoose.Schema(
       qualification: { type: String, default: "", trim: true, maxlength: 80 },
       isComplete: { type: Boolean, default: false },
     },
+    showTutorial: {
+      type: Boolean,
+      default: true,
+    },
     ragPreferences: {
       domainRole: {
         type: String,
         enum: [
+          "student",
+          "teacher",
+          "researcher",
           "student_researcher",
           "software_engineer",
           "legal_compliance",
           "financial_analyst",
           "general",
         ],
-        default: "student_researcher",
+        default: "student",
       },
       responseStyle: {
         type: String,
@@ -202,6 +209,26 @@ const userSchema = new mongoose.Schema(
 userSchema.methods.getQuotaStatus = function () {
   return getUserQuotaStatus(this);
 };
+
+userSchema.set("toJSON", {
+  transform: (_doc, ret) => {
+    delete ret.pwd_hash;
+    delete ret.__v;
+    if (ret.customLlmConfig && typeof ret.customLlmConfig === "object") {
+      delete ret.customLlmConfig.openaiKey;
+      delete ret.customLlmConfig.geminiKey;
+    }
+    return ret;
+  },
+});
+
+userSchema.set("toObject", {
+  transform: (_doc, ret) => {
+    delete ret.pwd_hash;
+    delete ret.__v;
+    return ret;
+  },
+});
 
 const User = mongoose.model("User", userSchema);
 

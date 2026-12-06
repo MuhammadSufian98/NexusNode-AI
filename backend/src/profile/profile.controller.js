@@ -8,6 +8,10 @@ import nodemailer from "nodemailer";
 import TempCode from "../auth/tempCode.model.js";
 import { logger } from "../utils/logger.js";
 import cloudinary from "../utils/cloudinary.js";
+import {
+  sanitizeUserForClient,
+  findForbiddenAccountField,
+} from "../utils/sanitizeUser.js";
 
 const SIX_DIGIT_CODE_MIN = 100000;
 const SIX_DIGIT_CODE_MAX = 999999;
@@ -37,29 +41,31 @@ const maskEmail = (email = "") => {
 };
 
 const publicUser = (user, stats = {}) => {
-  const ragPrefs = user.ragPreferences || {};
-  const p = user.personalization || {};
+  const clean = sanitizeUserForClient(user);
+  const ragPrefs = clean.ragPreferences || {};
+  const p = clean.personalization || {};
   return {
-    id: String(user._id),
-    _id: String(user._id),
-    email: user.email,
-    username: user.username || "",
-    full_name: user.full_name,
-    name: user.full_name,
-    isVerified: Boolean(user.isVerified),
-    avatar: user.avatar || "",
-    avatarUrl: user.avatarUrl || "",
-    clearance: user.clearance || "Lvl 4",
-    nodesCount: Number(user.nodesCount || 0),
-    bio: user.bio || "",
-    roleTitle: user.roleTitle || "",
-    organization: user.organization || "",
-    plan: user.planTier || user.plan || "standard",
-    planTier: user.planTier || "standard",
-    limits: user.limits || {},
-    features: user.features || {},
-    tokensUsedToday: Number(user.tokensUsedToday || 0),
-    webSearchesUsedToday: Number(user.webSearchesUsedToday || 0),
+    id: String(clean._id),
+    _id: String(clean._id),
+    email: clean.email,
+    username: clean.username || "",
+    full_name: clean.full_name,
+    name: clean.full_name,
+    isVerified: Boolean(clean.isVerified),
+    avatar: clean.avatar || "",
+    avatarUrl: clean.avatarUrl || "",
+    clearance: clean.clearance || "Lvl 4",
+    nodesCount: Number(clean.nodesCount || 0),
+    showTutorial: clean.showTutorial ?? true,
+    bio: clean.bio || "",
+    roleTitle: clean.roleTitle || "",
+    organization: clean.organization || "",
+    plan: clean.planTier || clean.plan || "standard",
+    planTier: clean.planTier || "standard",
+    limits: clean.limits || {},
+    features: clean.features || {},
+    tokensUsedToday: Number(clean.tokensUsedToday || 0),
+    webSearchesUsedToday: Number(clean.webSearchesUsedToday || 0),
     personalization: {
       role: p.role || "",
       customRole: p.customRole || "",
@@ -172,10 +178,16 @@ export const getProfile = async (req, res) => {
 
 export const updateProfile = async (req, res) => {
   try {
+    const forbiddenField = findForbiddenAccountField(req);
+    if (forbiddenField) {
+      return res.status(403).json({
+        message: `Modification of protected field '${forbiddenField}' is forbidden.`,
+      });
+    }
+
     const rawName = req.body?.name !== undefined ? req.body.name : req.body?.full_name;
     const hasNameUpdate = rawName !== undefined;
-    const nextEmailRaw = req.body?.email;
-    const hasEmailUpdate = typeof nextEmailRaw === "string" && nextEmailRaw.trim().length > 0;
+    const hasUsernameUpdate = req.body?.username !== undefined;
     const hasBioUpdate = req.body?.bio !== undefined;
     const hasRoleTitleUpdate = req.body?.roleTitle !== undefined;
     const hasOrgUpdate = req.body?.organization !== undefined;
@@ -183,7 +195,7 @@ export const updateProfile = async (req, res) => {
 
     if (
       !hasNameUpdate &&
-      !hasEmailUpdate &&
+      !hasUsernameUpdate &&
       !hasBioUpdate &&
       !hasRoleTitleUpdate &&
       !hasOrgUpdate &&
@@ -195,7 +207,6 @@ export const updateProfile = async (req, res) => {
     }
 
     const updateDoc = {};
-    let emailChanged = false;
 
     if (hasNameUpdate) {
       const full_name = String(rawName).trim();
@@ -207,26 +218,21 @@ export const updateProfile = async (req, res) => {
       updateDoc.full_name = full_name;
     }
 
-    if (hasEmailUpdate) {
-      const nextEmail = normalizeEmail(nextEmailRaw);
-      if (!nextEmail || !isEmailLike(nextEmail)) {
-        return res.status(400).json({ message: "Valid email is required" });
+    if (hasUsernameUpdate) {
+      const nextUsername = String(req.body.username || "").trim().toLowerCase();
+      if (!/^[a-z0-9_]{3,30}$/.test(nextUsername)) {
+        return res.status(400).json({
+          message: "username must be 3-30 lowercase alphanumeric or underscore characters",
+        });
       }
-
-      if (nextEmail !== req.user.email) {
-        const duplicate = await User.findOne({
-          email: nextEmail,
-          _id: { $ne: req.user._id },
-        }).select("_id");
-
-        if (duplicate) {
-          return res.status(409).json({ message: "Email already in use" });
-        }
-
-        updateDoc.email = nextEmail;
-        updateDoc.isVerified = false;
-        emailChanged = true;
+      const duplicateUsername = await User.findOne({
+        username: nextUsername,
+        _id: { $ne: req.user._id },
+      }).select("_id");
+      if (duplicateUsername) {
+        return res.status(409).json({ message: "Username already in use" });
       }
+      updateDoc.username = nextUsername;
     }
 
     if (hasBioUpdate) {
@@ -264,25 +270,23 @@ export const updateProfile = async (req, res) => {
         return res.status(400).json({ message: "ragPreferences must be an object" });
       }
 
-      const allowedDomainRoles = new Set([
-        "student_researcher",
-        "software_engineer",
-        "legal_compliance",
-        "financial_analyst",
-        "general",
-      ]);
-      const allowedResponseStyles = new Set([
-        "concise_bullets",
-        "detailed_academic",
-        "executive_summary",
-        "step_by_step",
-      ]);
-      const allowedCitationStrictness = new Set(["strict", "analytical"]);
+      const isDemoUser =
+        String(req.user?.email || "").trim().toLowerCase() === "demo@gmail.com";
+      const allowedDomainRoles = isDemoUser
+        ? new Set([
+            "student",
+            "teacher",
+            "researcher",
+            "student_researcher",
+            "software_engineer",
+            "legal_compliance",
+            "financial_analyst",
+            "general",
+          ])
+        : new Set(["student", "teacher", "researcher"]);
 
       const {
         domainRole,
-        responseStyle,
-        citationStrictness,
         customInstructions,
         piiRedactionEnabled,
       } = req.body.ragPreferences;
@@ -294,24 +298,6 @@ export const updateProfile = async (req, res) => {
           });
         }
         updateDoc["ragPreferences.domainRole"] = domainRole;
-      }
-
-      if (responseStyle !== undefined) {
-        if (!allowedResponseStyles.has(responseStyle)) {
-          return res.status(400).json({
-            message: `Invalid responseStyle. Allowed: ${Array.from(allowedResponseStyles).join(", ")}`,
-          });
-        }
-        updateDoc["ragPreferences.responseStyle"] = responseStyle;
-      }
-
-      if (citationStrictness !== undefined) {
-        if (!allowedCitationStrictness.has(citationStrictness)) {
-          return res.status(400).json({
-            message: `Invalid citationStrictness. Allowed: ${Array.from(allowedCitationStrictness).join(", ")}`,
-          });
-        }
-        updateDoc["ragPreferences.citationStrictness"] = citationStrictness;
       }
 
       if (customInstructions !== undefined) {
@@ -359,26 +345,15 @@ export const updateProfile = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    if (emailChanged) {
-      await sendVerificationCode(updatedUser.email);
-      logger.info("profile_email_changed", {
-        requestId: req.id,
-        userId: String(updatedUser._id),
-        nextEmail: maskEmail(updatedUser.email),
-      });
-    } else {
-      logger.info("profile_updated", {
-        requestId: req.id,
-        userId: String(updatedUser._id),
-      });
-    }
+    logger.info("profile_updated", {
+      requestId: req.id,
+      userId: String(updatedUser._id),
+    });
 
     const userPayload = publicUser(updatedUser);
     return res.status(200).json({
-      message: emailChanged
-        ? "Profile updated. Verification code sent to new email"
-        : "Profile updated",
-      emailVerificationRequired: emailChanged,
+      message: "Profile updated",
+      emailVerificationRequired: false,
       user: userPayload,
       ...userPayload,
     });
@@ -614,6 +589,13 @@ const sanitizePersonalizationStr = (val = "") =>
 // PUT /api/profile/personalization
 export const updatePersonalization = async (req, res) => {
   try {
+    const forbiddenField = findForbiddenAccountField(req);
+    if (forbiddenField) {
+      return res.status(403).json({
+        message: `Modification of protected field '${forbiddenField}' is forbidden.`,
+      });
+    }
+
     const role = sanitizePersonalizationStr(req.body?.role);
     const customRole = sanitizePersonalizationStr(req.body?.customRole);
     const field = sanitizePersonalizationStr(req.body?.field);

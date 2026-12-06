@@ -320,6 +320,11 @@ function renderWithCitations(children, msg, onSelectCitationBadge, allowCitation
         <button
           key={`cit-${citNum}-${idx}`}
           type="button"
+          data-tour-target={
+            citTarget?.documentId === "__tutorial_research_paper__"
+              ? "tutorial-citation"
+              : undefined
+          }
           onClick={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -430,6 +435,11 @@ const CustomCitationsAccordion = ({ citations, onSelectCitation }) => {
             <button
               key={`page-pill-${group.pageNumber}`}
               type="button"
+              data-tour-target={
+                group.primaryCitation?.documentId === "__tutorial_research_paper__"
+                  ? "tutorial-citation-pill"
+                  : undefined
+              }
               onClick={() =>
                 onSelectCitation &&
                 onSelectCitation(group.primaryCitation, citations)
@@ -1191,11 +1201,15 @@ export function ChatView() {
   const pdfPreview = useUiStore((state) => state.pdfPreview);
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
+  const isTutorialActive = useUiStore((state) => state.isTutorialActive);
 
   const isUnlimitedPlan = user?.planTier === "unlimited";
   const allowWebFallback = user?.features?.allowWebFallback !== false;
-  const allowMultiPdfGroups = user?.features?.allowMultiPdfGroups !== false;
-  const allowExport = user?.features?.allowExport !== false;
+  const isDemoUser =
+    String(user?.email || "").trim().toLowerCase() === "demo@gmail.com";
+  const allowMultiPdfGroups =
+    isDemoUser || user?.features?.allowMultiPdfGroups !== false;
+  const allowExport = isDemoUser || user?.features?.allowExport !== false;
   const maxDocumentGroups = user?.limits?.maxDocumentGroups;
 
   const tokensUsed = user?.tokensUsedToday ?? quota?.tokens?.used ?? 0;
@@ -1297,6 +1311,7 @@ export function ChatView() {
   const [splitRatio, setSplitRatio] = useState(50); // Initial 50%
   const [isLeftOverlayOpen, setIsLeftOverlayOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+  const [isXlDesktop, setIsXlDesktop] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
   const splitContainerRef = useRef(null);
@@ -1311,13 +1326,21 @@ export function ChatView() {
   const [editingText, setEditingText] = useState("");
   const lastLoadedDocId = useRef(null);
 
-  // Responsive desktop detection (>= 1024px)
+  // Responsive desktop detection (>= 1024px sidebar, >= 1536px side-by-side split view)
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(min-width: 1024px)");
-    const syncViewport = () => setIsDesktop(mediaQuery.matches);
+    const lgQuery = window.matchMedia("(min-width: 1024px)");
+    const xxlQuery = window.matchMedia("(min-width: 1536px)");
+    const syncViewport = () => {
+      setIsDesktop(lgQuery.matches);
+      setIsXlDesktop(xxlQuery.matches);
+    };
     syncViewport();
-    mediaQuery.addEventListener("change", syncViewport);
-    return () => mediaQuery.removeEventListener("change", syncViewport);
+    lgQuery.addEventListener("change", syncViewport);
+    xxlQuery.addEventListener("change", syncViewport);
+    return () => {
+      lgQuery.removeEventListener("change", syncViewport);
+      xxlQuery.removeEventListener("change", syncViewport);
+    };
   }, []);
 
   // Citation selection handler (supports cross-PDF jumping by documentId or fileName)
@@ -1446,19 +1469,28 @@ export function ChatView() {
   }, [isProcessing, isStreaming]);
 
   useEffect(() => {
-    if (scrollRef.current && isNearBottomRef.current) {
+    if (isTutorialActive && scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [isTutorialActive, messages]);
+
+  useEffect(() => {
+    if (!isTutorialActive && scrollRef.current && isNearBottomRef.current) {
       scrollRef.current.scrollTo({
         top: scrollRef.current.scrollHeight,
         behavior: isProcessing || isStreaming ? "auto" : "smooth",
       });
     }
-  }, [messages, isProcessing, isStreaming]);
+  }, [messages, isProcessing, isStreaming, isTutorialActive]);
 
   const refreshedSuggestionsDocIdRef = useRef(null);
 
   // Refresh document-specific suggested questions when a ready document is opened
   useEffect(() => {
     const docId = selectedDocument?.id || selectedDocument?._id;
+    if (selectedDocument?.isTutorialDummy || docId === "__tutorial_research_paper__") {
+      return;
+    }
     if (docId && selectedDocument?.status === "ready") {
       if (refreshedSuggestionsDocIdRef.current !== String(docId)) {
         refreshedSuggestionsDocIdRef.current = String(docId);
@@ -1472,6 +1504,9 @@ export function ChatView() {
   // Background-prefetch PDF binary as soon as a document is selected
   useEffect(() => {
     const docId = selectedDocument?.id || selectedDocument?._id;
+    if (selectedDocument?.isTutorialDummy || docId === "__tutorial_research_paper__") {
+      return;
+    }
     if (docId) {
       prefetchPdf(docId);
     }
@@ -1483,6 +1518,12 @@ export function ChatView() {
     const loadSessions = async () => {
       if (selectedDocument && workspaceMode === "pdf") {
         const docId = selectedDocument.id || selectedDocument._id;
+        if (selectedDocument?.isTutorialDummy || docId === "__tutorial_research_paper__") {
+          lastLoadedDocId.current = docId;
+          setIsLoadingSessionsList(false);
+          setMobileSubView("chat");
+          return;
+        }
         if (lastLoadedDocId.current !== docId) {
           setIsLoadingSessionsList(true);
           try {
@@ -1796,7 +1837,7 @@ export function ChatView() {
                   )
                 }
                 disabled={readyDocuments.length === 0}
-                className="h-8 px-2 rounded-full flex items-center gap-1.5 text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer disabled:opacity-40"
+                className="min-h-[36px] px-2.5 rounded-full flex items-center gap-1.5 text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer disabled:opacity-40"
                 title="Select PDFs or Document Group"
                 aria-label="Select PDFs or Document Group"
               >
@@ -1887,7 +1928,7 @@ export function ChatView() {
     <div className="flex flex-col h-full min-h-0 bg-surface">
       {/* Workspace Mode Switcher: PDF Library vs Web Research */}
       <div className="px-3 pt-3 pb-2 border-b border-border-subtle shrink-0">
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-elevated border border-border-subtle">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-surface-elevated border border-border-subtle">
           <button
             type="button"
             onClick={() => {
@@ -1898,13 +1939,13 @@ export function ChatView() {
                 loadUserChatThreads(docId);
               }
             }}
-            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer ${
-              !isWebMode && !isStudioMode
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+              !isWebMode
                 ? "bg-surface text-text-primary shadow-2xs border border-border-subtle"
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            <FileText size={11} className={!isWebMode && !isStudioMode ? "text-accent" : ""} />
+            <FileText size={12} className={!isWebMode ? "text-accent" : ""} />
             <span className="truncate">PDF Vault</span>
           </button>
           <button
@@ -1925,23 +1966,14 @@ export function ChatView() {
                 ? "External web-grounded research"
                 : "Web Research is disabled on your current plan"
             }
-            className={`flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+            className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
               isWebMode
                 ? "bg-surface text-accent shadow-2xs border border-accent/25"
                 : "text-text-muted hover:text-text-primary"
             }`}
           >
-            <Globe size={11} className={isWebMode ? "text-accent" : ""} />
+            <Globe size={12} className={isWebMode ? "text-accent" : ""} />
             <span className="truncate">Web</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveSection("studio")}
-            className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-lg text-[10.5px] font-semibold transition-all cursor-pointer text-text-muted hover:text-text-primary"
-            title="Study & Exam Studio"
-          >
-            <GraduationCap size={12} />
-            <span className="truncate">Studio</span>
           </button>
         </div>
       </div>
@@ -2183,29 +2215,34 @@ export function ChatView() {
                       }
                       setMobileSubView("chat");
                     }}
-                    className="w-full text-left p-2.5 pr-8 flex flex-col gap-1 cursor-pointer active:scale-[0.98]"
+                    className="w-full text-left p-2.5 pr-8 flex items-start gap-2 cursor-pointer active:scale-[0.98] min-w-0"
                   >
-                    <span
-                      className={`text-xs truncate ${
-                        isActive ? "text-accent font-bold" : "text-text-primary font-medium"
-                      }`}
-                    >
-                      {thread.title || "Web Research"}
-                    </span>
-                    {thread.originDocumentName && (
-                      <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded-md bg-surface-elevated border border-border-subtle text-[9px] font-medium text-text-secondary max-w-full truncate">
-                        <FileText size={9} className="text-accent shrink-0" />
-                        <span className="truncate">{thread.originDocumentName}</span>
-                      </span>
+                    {isActive && (
+                      <span className="w-1 h-4 mt-0.5 rounded-full bg-[#D95D39] shrink-0" />
                     )}
-                    <span className="font-mono text-[9px] text-text-muted truncate">
-                      {thread.updatedAt
-                        ? new Date(thread.updatedAt).toLocaleDateString([], {
-                            month: "short",
-                            day: "numeric",
-                          })
-                        : "Recent"}
-                    </span>
+                    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                      <span
+                        className={`text-xs truncate ${
+                          isActive ? "text-accent font-bold" : "text-text-primary font-medium"
+                        }`}
+                      >
+                        {thread.title || "Web Research"}
+                      </span>
+                      {thread.originDocumentName && (
+                        <span className="inline-flex items-center gap-1 self-start px-1.5 py-0.5 rounded-md bg-surface-elevated border border-border-subtle text-[9px] font-medium text-text-secondary max-w-full truncate">
+                          <FileText size={9} className="text-accent shrink-0" />
+                          <span className="truncate">{thread.originDocumentName}</span>
+                        </span>
+                      )}
+                      <span className="font-mono text-[9px] text-text-muted truncate">
+                        {thread.updatedAt
+                          ? new Date(thread.updatedAt).toLocaleDateString([], {
+                              month: "short",
+                              day: "numeric",
+                            })
+                          : "Recent"}
+                      </span>
+                    </div>
                   </button>
 
                   <button
@@ -2300,18 +2337,23 @@ export function ChatView() {
                     }
                     setMobileSubView("chat");
                   }}
-                  className="w-full text-left p-2.5 pr-8 flex flex-col gap-0.5 cursor-pointer active:scale-[0.98]"
+                  className="w-full text-left p-2.5 pr-8 flex items-start gap-2 cursor-pointer active:scale-[0.98] min-w-0"
                 >
-                  <span
-                    className={`text-xs truncate ${
-                      isActive ? "text-accent font-bold" : "text-text-primary font-medium"
-                    }`}
+                  {isActive && (
+                    <span className="w-1 h-4 mt-0.5 rounded-full bg-[#D95D39] shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                    <span
+                      className={`text-xs truncate ${
+                        isActive ? "text-accent font-bold" : "text-text-primary font-medium"
+                      }`}
                   >
                     {thread.title || "Thread Session"}
                   </span>
                   <span className="font-mono text-[9px] text-text-muted truncate">
                     {thread.lastMessage || "No messages recorded"}
                   </span>
+                  </div>
                 </button>
 
                 <button
@@ -2353,7 +2395,7 @@ export function ChatView() {
   ]);
 
   const isSplitPreviewActive = Boolean(
-    ((isPreviewOpen && activeCitation) || isTreeOpen || isCompanionOpen) && isDesktop
+    ((isPreviewOpen && activeCitation) || isTreeOpen || isCompanionOpen) && isXlDesktop
   );
 
   return (
@@ -2538,8 +2580,6 @@ export function ChatView() {
             selectedDocument && mobileSubView === "files"
               ? "hidden lg:flex"
               : "flex"
-          } ${
-            !isDesktop && isPreviewOpen && activeCitation ? "hidden" : "flex"
           }`}
         >
           {/* Mobile Viewport Header */}
@@ -2811,10 +2851,19 @@ export function ChatView() {
             ref={scrollRef}
             onScroll={handleFeedScroll}
             style={{ willChange: "scroll-position", contain: "layout paint" }}
-            className="flex-1 overflow-y-auto overscroll-contain no-scrollbar p-3 sm:p-4 md:p-5 flex flex-col"
+            className={`flex-1 overscroll-contain no-scrollbar p-3 sm:p-4 md:p-5 flex flex-col ${
+              isTutorialActive ? "overflow-hidden" : "overflow-y-auto"
+            }`}
             data-lenis-prevent
           >
-            <div className="max-w-3xl mx-auto w-full px-1 sm:px-3 space-y-4 md:space-y-5 flex-1 flex flex-col">
+            <div
+              data-tour-target={
+                messages.length > 0 && selectedDocument?.isTutorialDummy
+                  ? "tutorial-chat-stream"
+                  : undefined
+              }
+              className="max-w-3xl mx-auto w-full px-1 sm:px-3 space-y-4 md:space-y-5 flex-1 flex flex-col"
+            >
               {!isWebMode && !selectedDocument ? (
                 <div className="h-full flex flex-col items-center justify-center p-6 text-center max-w-sm mx-auto space-y-3 my-auto">
                   <div className="w-11 h-11 rounded-2xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
@@ -2940,7 +2989,7 @@ export function ChatView() {
 
           {/* Bottom Pinned Glowing Composer (Shown only when messages exist) */}
           {messages.length > 0 && (
-            <div className="px-3 sm:px-4 pb-3 pt-2 border-t border-border-subtle bg-canvas shrink-0">
+            <div className="px-3 sm:px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 border-t border-border-subtle bg-canvas shrink-0">
               <div
                 className={`${
                   isSplitPreviewActive ? "w-full" : "max-w-3xl mx-auto"
@@ -2975,60 +3024,153 @@ export function ChatView() {
         {/* ZONE D: INLINE PDF PREVIEW OR DOCUMENT STRUCTURE TREE     */}
         {/* ========================================================= */}
         {isPreviewOpen ? (
-          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden">
-            <InlinePdfPreviewPane
-              citation={activeCitation || fallbackCitation}
-              allCitations={activeCitationList}
-              onSelectCitation={handleSelectCitation}
-              onClose={handleClosePreview}
-            />
+          <aside
+            className={
+              isXlDesktop
+                ? "w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden"
+                : "fixed inset-0 z-[70] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col"
+            }
+          >
+            <div
+              className={
+                isXlDesktop
+                  ? "h-full w-full flex flex-col min-h-0"
+                  : "h-full w-full max-w-4xl mx-auto rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden flex flex-col min-h-0"
+              }
+            >
+              {!isXlDesktop && (
+                <div className="h-12 px-3.5 border-b border-border-subtle bg-surface-elevated/80 flex items-center justify-between shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleClosePreview}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary cursor-pointer active:scale-[0.98] transition-transform"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Back to Chat</span>
+                  </button>
+                  <span className="text-xs font-mono text-text-muted truncate max-w-[55%]">
+                    {(activeCitation || fallbackCitation)?.fileName || "PDF Citation Preview"}
+                  </span>
+                </div>
+              )}
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <InlinePdfPreviewPane
+                  citation={activeCitation || fallbackCitation}
+                  allCitations={activeCitationList}
+                  onSelectCitation={handleSelectCitation}
+                  onClose={handleClosePreview}
+                />
+              </div>
+            </div>
           </aside>
         ) : isTreeOpen && selectedDocument ? (
-          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden">
-            <DocumentKnowledgeTree
-              documentId={selectedDocument?.id || selectedDocument?._id}
-              documentMeta={selectedDocument}
-              onAskAi={(query) => {
-                if (!query) return;
-                setIsTreeOpen(false);
-                handleSendPrompt(query);
-              }}
-              onJumpToPage={(pageNumber) => {
-                setIsTreeOpen(false);
-                handleSelectCitation({
-                  documentId: selectedDocument?.id || selectedDocument?._id,
-                  fileName: selectedDocument?.name,
-                  pageNumber: pageNumber || 1,
-                  pageCount:
-                    selectedDocument?.pages || selectedDocument?.totalPageCount,
-                });
-              }}
-              onClose={() => setIsTreeOpen(false)}
-            />
+          <aside
+            className={
+              isXlDesktop
+                ? "w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden"
+                : "fixed inset-0 z-[70] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col"
+            }
+          >
+            <div
+              className={
+                isXlDesktop
+                  ? "h-full w-full flex flex-col min-h-0"
+                  : "h-full max-h-[92dvh] my-auto w-full max-w-4xl mx-auto rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
+              }
+            >
+              {!isXlDesktop && (
+                <div className="h-12 px-3.5 border-b border-[#E6E2DA] bg-[#F5F2EB] flex items-center justify-between shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsTreeOpen(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-semibold text-[#1C1917] cursor-pointer active:scale-[0.98] transition-transform"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Back to Chat</span>
+                  </button>
+                  <span className="text-xs font-mono text-[#57534E] truncate max-w-[55%]">
+                    Structure Tree
+                  </span>
+                </div>
+              )}
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+                <DocumentKnowledgeTree
+                  documentId={selectedDocument?.id || selectedDocument?._id}
+                  documentMeta={selectedDocument}
+                  onAskAi={(query) => {
+                    if (!query) return;
+                    setIsTreeOpen(false);
+                    handleSendPrompt(query);
+                  }}
+                  onJumpToPage={(pageNumber) => {
+                    setIsTreeOpen(false);
+                    handleSelectCitation({
+                      documentId: selectedDocument?.id || selectedDocument?._id,
+                      fileName: selectedDocument?.name,
+                      pageNumber: pageNumber || 1,
+                      pageCount:
+                        selectedDocument?.pages || selectedDocument?.totalPageCount,
+                    });
+                  }}
+                  onClose={() => setIsTreeOpen(false)}
+                />
+              </div>
+            </div>
           </aside>
         ) : isCompanionOpen && selectedDocument ? (
-          <aside className="w-full lg:w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden">
-            <ResearchCompanionPanel
-              documentId={selectedDocument?.id || selectedDocument?._id}
-              documentMeta={selectedDocument}
-              user={user}
-              onAskAi={(query) => {
-                if (!query) return;
-                setIsCompanionOpen(false);
-                handleSendPrompt(query);
-              }}
-              onJumpToPage={(pageNumber) => {
-                setIsCompanionOpen(false);
-                handleSelectCitation({
-                  documentId: selectedDocument?.id || selectedDocument?._id,
-                  fileName: selectedDocument?.name,
-                  pageNumber: pageNumber || 1,
-                  pageCount:
-                    selectedDocument?.pages || selectedDocument?.totalPageCount,
-                });
-              }}
-              onClose={() => setIsCompanionOpen(false)}
-            />
+          <aside
+            className={
+              isXlDesktop
+                ? "w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden"
+                : "fixed inset-0 z-[70] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col"
+            }
+          >
+            <div
+              className={
+                isXlDesktop
+                  ? "h-full w-full flex flex-col min-h-0"
+                  : "h-full max-h-[92dvh] my-auto w-full max-w-4xl mx-auto rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
+              }
+            >
+              {!isXlDesktop && (
+                <div className="h-12 px-3.5 border-b border-[#E6E2DA] bg-[#F5F2EB] flex items-center justify-between shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsCompanionOpen(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-semibold text-[#1C1917] cursor-pointer active:scale-[0.98] transition-transform"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>Back to Chat</span>
+                  </button>
+                  <span className="text-xs font-mono text-[#57534E] truncate max-w-[55%]">
+                    Research Companion
+                  </span>
+                </div>
+              )}
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+                <ResearchCompanionPanel
+                  documentId={selectedDocument?.id || selectedDocument?._id}
+                  documentMeta={selectedDocument}
+                  user={user}
+                  onAskAi={(query) => {
+                    if (!query) return;
+                    setIsCompanionOpen(false);
+                    handleSendPrompt(query);
+                  }}
+                  onJumpToPage={(pageNumber) => {
+                    setIsCompanionOpen(false);
+                    handleSelectCitation({
+                      documentId: selectedDocument?.id || selectedDocument?._id,
+                      fileName: selectedDocument?.name,
+                      pageNumber: pageNumber || 1,
+                      pageCount:
+                        selectedDocument?.pages || selectedDocument?.totalPageCount,
+                    });
+                  }}
+                  onClose={() => setIsCompanionOpen(false)}
+                />
+              </div>
+            </div>
           </aside>
         ) : null}
           </>

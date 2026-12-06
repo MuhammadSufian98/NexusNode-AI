@@ -4,6 +4,7 @@ import {
   generateStudyStudioContent,
   listStudyStudioHistory,
   deleteStudyStudioArtifact,
+  resolveEffectiveStudioRole,
 } from "../rag/studyStudioService.js";
 
 /**
@@ -79,9 +80,12 @@ export const generateStudioController = async (req, res, next) => {
           ? [documentId]
           : [];
 
+    const effectiveRole = resolveEffectiveStudioRole(req.user, role);
+
     const result = await generateStudyStudioContent({
+      user: req.user,
       userId,
-      role,
+      role: effectiveRole,
       mode: mode || artifactType,
       documentIds: resolvedDocIds,
       useAllDocuments,
@@ -111,9 +115,8 @@ export const createStudyStudioArtifact = generateStudioController;
  */
 export const getStudioHistoryController = async (req, res, next) => {
   try {
-    const userId = req.user?._id;
     const limit = Number(req.query?.limit) || 20;
-    const artifacts = await listStudyStudioHistory(userId, limit);
+    const artifacts = await listStudyStudioHistory(req.user, limit);
     return res.status(200).json({ artifacts });
   } catch (err) {
     return next(err);

@@ -118,6 +118,14 @@ export const createDocumentGroup = async (req, res) => {
 
 export const updateDocumentGroup = async (req, res) => {
   try {
+    const user = await User.findById(req.user._id).select("features").lean();
+    if (!user?.features?.allowMultiPdfGroups) {
+      return res.status(403).json({
+        success: false,
+        message: "Multi-PDF document groups are not enabled for your plan.",
+      });
+    }
+
     const { id } = req.params;
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({

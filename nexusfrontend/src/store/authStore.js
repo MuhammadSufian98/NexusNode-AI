@@ -7,6 +7,7 @@ import {
   logoutUser,
   registerUser,
   verifyEmailOtp,
+  updateTutorialPreference,
 } from "@/services/authApi";
 import { updatePersonalization } from "@/services/profileApi";
 
@@ -213,6 +214,18 @@ export function normalizeQuotaFromUser(rawUser, prevQuota = DEFAULT_QUOTA) {
       percent: docsPercent,
     },
   };
+}
+
+export function sanitizeUser(rawUser) {
+  if (!rawUser || typeof rawUser !== "object") return null;
+  const {
+    pwd_hash: _pwdHash,
+    passwordHash: _passwordHash,
+    password: _password,
+    __v: _v,
+    ...safeUser
+  } = rawUser;
+  return safeUser;
 }
 
 export const useAuth = create((set, get) => ({
@@ -437,7 +450,7 @@ export const useAuth = create((set, get) => ({
         localStorage.setItem("token", token);
       }
 
-      const rawUser = payload?.user || null;
+      const rawUser = sanitizeUser(payload?.user);
       const quota = normalizeQuotaFromUser(rawUser, get().quota);
       const user = rawUser ? { ...rawUser, quota } : null;
 
@@ -464,7 +477,7 @@ export const useAuth = create((set, get) => ({
   fetchMe: async () => {
     set({ loading: true, error: "" });
     try {
-      const rawUser = await getCurrentUser();
+      const rawUser = sanitizeUser(await getCurrentUser());
       const quota = normalizeQuotaFromUser(rawUser, get().quota);
       const user = rawUser ? { ...rawUser, quota } : null;
 
@@ -542,11 +555,32 @@ export const useAuth = create((set, get) => ({
       localStorage.removeItem("token");
       localStorage.removeItem("jwt");
       localStorage.removeItem("authToken");
+      localStorage.removeItem("nexus_companion_prefs_v1");
     }
 
-    // Stop active document polling and purge cached PDF binaries/blob URLs
+    // Stop active document polling and purge cached documents, chats, & PDF binaries
     import("@/store/useDocumentStore")
-      .then(({ useDocumentStore }) => useDocumentStore.getState().stopPolling())
+      .then(({ useDocumentStore }) => {
+        useDocumentStore.getState().stopPolling();
+        useDocumentStore.setState({
+          documents: [],
+          selectedDocument: null,
+          selectedDocumentIds: [],
+        });
+      })
+      .catch(() => {});
+    import("@/store/useChatStore")
+      .then(({ useChatStore }) => {
+        useChatStore.setState({
+          messages: [],
+          activeChatId: null,
+        });
+      })
+      .catch(() => {});
+    import("@/store/useUiStore")
+      .then(({ useUiStore }) => {
+        useUiStore.getState().setActiveSection("overview");
+      })
       .catch(() => {});
     import("@/lib/pdfBlobCache")
       .then(({ clearPdfBlobCache }) => clearPdfBlobCache())
@@ -569,5 +603,17 @@ export const useAuth = create((set, get) => ({
       error: "",
     });
     clearSessionMarker();
+  },
+
+  setShowTutorial: async (showTutorial) => {
+    const val = Boolean(showTutorial);
+    set((state) => ({
+      user: state.user ? { ...state.user, showTutorial: val } : state.user,
+    }));
+    try {
+      await updateTutorialPreference(val);
+    } catch {
+      // Non-blocking if backend endpoint is unavailable or offline
+    }
   },
 }));

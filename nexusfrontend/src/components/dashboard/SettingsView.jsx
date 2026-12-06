@@ -26,7 +26,7 @@ import {
   Terminal,
   Sparkles,
 } from "lucide-react";
-import { useSettingsStore, useDocumentStore, useAuth } from "@/store";
+import { useSettingsStore, useDocumentStore, useAuth, useUiStore } from "@/store";
 import { useThemeStore } from "@/store/themeStore";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
@@ -115,6 +115,8 @@ export function SettingsView() {
 
   const tokensUsed = user?.tokensUsedToday ?? quota.tokens?.used ?? 0;
   const tokensLimit = user?.limits?.dailyTokenLimit ?? quota.tokens?.limit ?? 0;
+  const webSearchesUsedToday = user?.webSearchesUsedToday ?? 0;
+  const planTier = user?.planTier || quota.planTier || "free";
   const tokenPercent = isUnlimitedPlan
     ? 0
     : tokensLimit > 0
@@ -129,6 +131,8 @@ export function SettingsView() {
       : quota.documents?.percent ?? 0;
 
   const [activeTab, setActiveTab] = useState("neural");
+  const setShowTutorial = useAuth((state) => state.setShowTutorial);
+  const setActiveSection = useUiStore((state) => state.setActiveSection);
   const {
     name: companionName,
     config: companionConfig,
@@ -275,7 +279,7 @@ export function SettingsView() {
       {/* 2. RIGHT WORKSPACE STAGE                                  */}
       {/* ========================================================= */}
       <section
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-6"
+        className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar px-4 sm:px-6 py-5 sm:py-6 pb-24 lg:pb-6"
         data-lenis-prevent
       >
         <div className="max-w-6xl mx-auto space-y-6">
@@ -408,6 +412,22 @@ export function SettingsView() {
                             width: `${Math.min(100, Math.max(0, tokenPercent))}%`,
                           }}
                         />
+                      </div>
+
+                      {/* Read-Only Plan Tier & Web Searches Telemetry */}
+                      <div className="flex items-center justify-between pt-2 border-t border-border-subtle/60 text-[10px] font-mono text-text-muted">
+                        <span>
+                          Plan Tier:{" "}
+                          <strong className="text-text-primary uppercase">
+                            {planTier}
+                          </strong>
+                        </span>
+                        <span className="tabular-nums">
+                          Web Searches Today:{" "}
+                          <strong className="text-text-primary">
+                            {Number(webSearchesUsedToday).toLocaleString()}
+                          </strong>
+                        </span>
                       </div>
                     </div>
 
@@ -1066,17 +1086,15 @@ export function SettingsView() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         setCompanionSleeping(false);
-                        companionReact({
-                          mood: "celebrating",
-                          text: "Let's take a quick tour! Drag me, hover items, or shake me to see stars.",
-                          durationMs: 4800,
-                        });
+                        await setShowTutorial(true);
+                        setActiveSection("documents");
+                        window.dispatchEvent(new CustomEvent("nexus:start-tour"));
                       }}
                       className="px-3 py-1.5 rounded-xl bg-accent text-white text-[11px] font-semibold cursor-pointer hover:opacity-95 active:scale-[0.98] transition-transform"
                     >
-                      Replay Interactive Walkthrough
+                      Restart Guided Tutorial
                     </button>
                   </div>
                 </div>

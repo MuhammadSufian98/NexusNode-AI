@@ -8,26 +8,28 @@ import {
   MessageSquare,
   FileText,
   GraduationCap,
+  Settings,
   User,
   LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from "lucide-react";
 import { useDocumentStore, useAuth } from "@/store";
 import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 
-// 3 Core Workspace Destinations
 const sidebarItems = [
   { key: "overview", icon: LayoutDashboard, label: "Overview" },
   { key: "chat", icon: MessageSquare, label: "AI Chat" },
   { key: "studio", icon: GraduationCap, label: "Study Studio" },
   { key: "documents", icon: FileText, label: "My Documents" },
+  { key: "settings", icon: Settings, label: "Settings" },
 ];
 
 export const smoothLayoutTransition = {
-  duration: 0.2,
-  ease: [0.22, 1, 0.36, 1],
+  type: "spring",
+  stiffness: 340,
+  damping: 32,
 };
 
 function SidebarBody({
@@ -58,23 +60,18 @@ function SidebarBody({
   return (
     <div className="relative h-full w-full flex flex-col justify-between overflow-hidden bg-sidebar">
       {/* TOP SECTION: PINNED FIXED-HEIGHT HEADER ROW (h-14) */}
-      <div className="h-14 shrink-0 px-3 border-b border-border-subtle flex items-center">
-        <div
-          className={`flex items-center w-full min-w-0 ${
-            isCollapsed ? "justify-center" : "justify-between gap-2"
-          }`}
-        >
+      <div className="h-14 shrink-0 px-2.5 border-b border-border-subtle flex items-center">
+        <div className="flex items-center justify-between gap-2 w-full min-w-0">
           <button
             type="button"
             onClick={() => {
               onNavigate("overview");
               if (isMobile) setSidebarOpen(false);
             }}
-            className="flex items-center gap-2.5 cursor-pointer min-w-0 text-left"
+            className="flex items-center gap-2.5 cursor-pointer min-w-0 px-1.5 text-left"
             title="Go to Overview"
           >
-            {/* Clean Geometric Logo — locked at fixed height in h-14 header */}
-            <div className="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg bg-surface border border-border-subtle">
+            <div className="w-10 h-9 shrink-0 flex items-center justify-center rounded-lg bg-surface border border-border-subtle shadow-2xs">
               <Image
                 src="/favicon/logo.png"
                 alt="NexusNode AI"
@@ -86,116 +83,135 @@ function SidebarBody({
               />
             </div>
 
-            {/* Brand Wordmark */}
-            {!isCollapsed && (
-              <div className="whitespace-nowrap overflow-hidden flex items-center gap-1.5">
-                <span className="text-[13.5px] font-bold tracking-tight text-text-primary">
-                  NexusNode
-                </span>
-                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-surface border border-border-subtle text-accent font-semibold">
-                  AI
-                </span>
-              </div>
-            )}
+            <AnimatePresence initial={false}>
+              {!isCollapsed && (
+                <motion.div
+                  initial={{ opacity: 0, width: 0 }}
+                  animate={{ opacity: 1, width: "auto" }}
+                  exit={{ opacity: 0, width: 0 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="whitespace-nowrap overflow-hidden flex items-center gap-1.5"
+                >
+                  <span className="text-[13.5px] font-bold tracking-tight text-text-primary">
+                    NexusNode
+                  </span>
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-surface border border-border-subtle text-[#D95D39] font-semibold">
+                    AI
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </button>
 
-          {/* Collapse / Mobile Close Toggle Button */}
-          {isMobile ? (
+          {isMobile && (
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className="min-w-[44px] min-h-[44px] -mr-2 rounded-xl flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
+              className="min-w-[40px] min-h-[40px] -mr-1 rounded-xl flex items-center justify-center text-text-muted hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
               title="Close sidebar"
               aria-label="Close sidebar"
             >
               <X size={18} />
             </button>
-          ) : (
-            !isCollapsed &&
-            setSidebarOpen && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                className="ml-auto w-8 h-8 rounded-lg flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer shrink-0"
-                title="Collapse sidebar"
-                aria-label="Collapse sidebar"
-              >
-                <PanelLeftClose size={16} />
-              </button>
-            )
           )}
         </div>
       </div>
 
-      {/* Expand Button Below Header Divider When Collapsed */}
-      {isCollapsed && setSidebarOpen && (
-        <div className="shrink-0 pt-2">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen(true)}
-            className="h-10 w-10 mx-auto rounded-xl border border-border-subtle bg-surface hover:bg-surface-elevated flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
-          >
-            <PanelLeftOpen size={16} />
-          </button>
-        </div>
-      )}
-
-      {/* MIDDLE SECTION: MAIN NAVIGATION */}
-      <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto no-scrollbar">
+      {/* MIDDLE SECTION: MAIN NAVIGATION WITH ZERO-SHIFT ICON COLUMN */}
+      <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
         {sidebarItems.map((item) => {
           const Icon = item.icon;
-          const active = activeSection === item.key;
+          const active =
+            activeSection === item.key ||
+            (item.key === "overview" && activeSection === "dashboard");
           const isDocs = item.key === "documents";
 
           return (
-            <button
+            <motion.button
               key={item.key}
               type="button"
+              whileHover={{ x: isCollapsed ? 0 : 2 }}
+              whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.14, ease: "easeOut" }}
               data-nexo-target={item.key === "studio" ? "study-studio" : undefined}
+              data-tour-target={
+                item.key === "chat"
+                  ? "nav-chat"
+                  : item.key === "studio"
+                    ? "study-studio"
+                    : undefined
+              }
               onClick={() => {
                 onNavigate(item.key);
                 if (isMobile) setSidebarOpen(false);
               }}
               title={isCollapsed ? item.label : undefined}
-              className={`group relative w-full h-10 px-3.5 rounded-xl flex items-center gap-3 transition-colors duration-150 outline-none cursor-pointer ${
+              aria-label={item.label}
+              className={`group relative w-full h-10 px-1.5 rounded-xl flex items-center gap-2 outline-none cursor-pointer transition-colors duration-150 ${
                 active
-                  ? "bg-surface-elevated text-text-primary font-semibold"
+                  ? "text-[#D95D39] font-semibold"
                   : "text-text-secondary hover:text-text-primary hover:bg-surface-elevated/60 font-medium"
               }`}
             >
-              {/* Active Indicator Bar */}
+              {/* Shared-Element Active Highlight Pill */}
               {active && (
-                <span className="absolute left-1 top-1/2 -translate-y-1/2 w-1 h-4 rounded-full bg-accent" />
+                <motion.span
+                  layoutId={
+                    isMobile ? "sidebar-active-pill-mobile" : "sidebar-active-pill"
+                  }
+                  transition={smoothLayoutTransition}
+                  className="absolute inset-0 rounded-xl bg-[#D95D39]/12 border border-[#D95D39]/25 pointer-events-none"
+                />
               )}
 
-              {/* Nav Icon — fixed w-5 h-5 shrink-0 for zero shift on toggle */}
-              <span className="w-5 h-5 shrink-0 flex items-center justify-center">
+              {/* Active Left Indicator Bar (absolute so icon column never shifts) */}
+              {active && (
+                <span className="absolute left-0.5 top-1/2 -translate-y-1/2 z-10 w-1 h-4 rounded-full bg-[#D95D39] pointer-events-none" />
+              )}
+
+              {/* Nav Icon — locked w-10 column so horizontal coordinate never shifts */}
+              <span className="relative z-10 w-10 h-10 shrink-0 flex items-center justify-center">
                 <Icon
                   size={17}
                   strokeWidth={active ? 2.2 : 1.8}
                   className={`transition-colors ${
-                    active ? "text-accent" : "text-text-muted group-hover:text-text-primary"
+                    active
+                      ? "text-[#D95D39]"
+                      : "text-text-muted group-hover:text-text-primary"
                   }`}
                 />
               </span>
 
-              {/* Nav Label & Ready Count */}
-              {!isCollapsed && (
-                <div className="flex-1 flex items-center justify-between pr-1 whitespace-nowrap overflow-hidden text-left">
-                  <span className="text-xs tracking-tight truncate">
-                    {item.label}
-                  </span>
-
-                  {isDocs && readyDocCount > 0 && (
-                    <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-surface border border-border-subtle text-text-muted">
-                      {readyDocCount}
+              {/* Cross-fading Nav Label & Ready Count */}
+              <AnimatePresence initial={false}>
+                {!isCollapsed && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.14 }}
+                    className="relative z-10 flex-1 flex items-center justify-between pr-1 whitespace-nowrap overflow-hidden text-left min-w-0"
+                  >
+                    <span className="text-xs tracking-tight truncate">
+                      {item.label}
                     </span>
-                  )}
-                </div>
+
+                    {isDocs && readyDocCount > 0 && (
+                      <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-surface border border-border-subtle text-text-muted shrink-0">
+                        {readyDocCount}
+                      </span>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Crisp Hover Tooltip When Collapsed */}
+              {isCollapsed && (
+                <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 fixed left-[84px] z-[90] px-2.5 py-1 rounded-lg bg-[#1C1917] text-[#FAF9F6] text-[11px] font-semibold shadow-lg whitespace-nowrap border border-white/10">
+                  {item.label}
+                </span>
               )}
-            </button>
+            </motion.button>
           );
         })}
       </nav>
@@ -226,7 +242,7 @@ function SidebarBody({
               className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg p-1.5 hover:bg-surface-elevated transition-colors cursor-pointer min-h-[44px] lg:min-h-0"
               aria-label="User Account"
             >
-              <div className="w-7 h-7 rounded-full bg-accent-soft text-accent border border-accent/20 flex items-center justify-center relative overflow-hidden shrink-0">
+              <div className="w-7 h-7 rounded-full bg-accent-soft text-[#D95D39] border border-[#D95D39]/20 flex items-center justify-center relative overflow-hidden shrink-0">
                 {user?.avatarUrl || user?.avatar ? (
                   <Image
                     src={user.avatarUrl || user.avatar}
@@ -266,7 +282,7 @@ function SidebarBody({
             <button
               type="button"
               onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-              className="w-8 h-8 rounded-full bg-accent-soft text-accent border border-accent/20 flex items-center justify-center relative overflow-hidden hover:opacity-90 cursor-pointer"
+              className="w-8 h-8 rounded-full bg-accent-soft text-[#D95D39] border border-[#D95D39]/20 flex items-center justify-center relative overflow-hidden hover:opacity-90 cursor-pointer"
               title={user?.full_name || "Profile & Settings"}
             >
               {user?.avatarUrl || user?.avatar ? (
@@ -308,24 +324,39 @@ export default function Sidebar({
 }) {
   return (
     <>
-      {/* Desktop Floating Rounded Sidebar Card */}
+      {/* Desktop Floating Rounded Sidebar Card (264px <-> 72px Spring Physics) */}
       <motion.aside
         initial={false}
-        animate={{ width: sidebarOpen ? 256 : 68 }}
+        animate={{ width: sidebarOpen ? 264 : 72 }}
         transition={smoothLayoutTransition}
         style={{ willChange: "width" }}
-        className="hidden lg:flex h-full shrink-0 rounded-2xl border border-border-subtle bg-sidebar shadow-xs overflow-hidden select-none"
+        className="hidden lg:flex relative h-full shrink-0 rounded-2xl border border-border-subtle bg-sidebar shadow-xs select-none"
       >
-        <SidebarBody
-          activeSection={activeSection}
-          sidebarOpen={sidebarOpen}
-          setSidebarOpen={setSidebarOpen}
-          onNavigate={onNavigate}
-          onLogout={onLogout}
-        />
+        <div className="h-full w-full rounded-2xl overflow-hidden">
+          <SidebarBody
+            activeSection={activeSection}
+            sidebarOpen={sidebarOpen}
+            setSidebarOpen={setSidebarOpen}
+            onNavigate={onNavigate}
+            onLogout={onLogout}
+          />
+        </div>
+
+        {/* Edge Collapse / Expand Toggle Button */}
+        {setSidebarOpen && (
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+            title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+            className="absolute -right-3 top-1/2 -translate-y-1/2 z-20 w-6 h-10 rounded-full bg-surface border border-border-subtle shadow-sm flex items-center justify-center text-text-muted hover:text-[#D95D39] hover:border-[#D95D39]/40 transition-colors cursor-pointer active:scale-95"
+          >
+            {sidebarOpen ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
+          </button>
+        )}
       </motion.aside>
 
-      {/* Mobile Slide-Over Drawer */}
+      {/* Mobile & Tablet Slide-Over Drawer (< 1024px) */}
       <AnimatePresence>
         {sidebarOpen && (
           <div className="fixed inset-0 z-[100] lg:hidden flex">
@@ -335,14 +366,14 @@ export default function Sidebar({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
               onClick={() => setSidebarOpen(false)}
-              className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+              className="fixed inset-0 bg-[#1C1917]/45 backdrop-blur-xs"
             />
             <motion.aside
               initial={{ x: "-100%" }}
               animate={{ x: 0 }}
               exit={{ x: "-100%" }}
               transition={smoothLayoutTransition}
-              className="relative z-10 w-72 max-w-[85vw] h-full p-2.5"
+              className="relative z-10 w-[272px] max-w-[85vw] h-full p-2.5"
             >
               <div className="h-full w-full rounded-2xl border border-border-subtle bg-sidebar shadow-2xl overflow-hidden">
                 <SidebarBody

@@ -73,6 +73,10 @@ export async function updateUserProfile({ full_name, email }) {
   return patchRequest("/api/profile", { full_name, email });
 }
 
+export async function updateTutorialPreference(showTutorial) {
+  return patchRequest("/api/auth/tutorial", { showTutorial: Boolean(showTutorial) });
+}
+
 export async function uploadUserAvatar(file) {
   const formData = new FormData();
   formData.append("avatar", file);

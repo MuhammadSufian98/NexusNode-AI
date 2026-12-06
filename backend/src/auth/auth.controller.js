@@ -7,6 +7,10 @@ import User from "./auth.model.js";
 import SystemConfig from "../models/SystemConfig.js";
 import TempCode from "./tempCode.model.js";
 import { logger } from "../utils/logger.js";
+import {
+  sanitizeUserForClient,
+  findForbiddenAccountField,
+} from "../utils/sanitizeUser.js";
 
 const SIX_DIGIT_CODE_MIN = 100000;
 const SIX_DIGIT_CODE_MAX = 999999;
@@ -89,18 +93,20 @@ const maskEmail = (email = "") => {
 };
 
 const publicUser = (user) => {
-  const p = user.personalization || {};
+  const sanitized = sanitizeUserForClient(user);
+  const p = sanitized.personalization || {};
   return {
-    id: String(user._id),
-    email: user.email,
-    username: user.username || "",
-    full_name: user.full_name,
-    name: user.full_name,
-    isVerified: Boolean(user.isVerified),
-    avatar: user.avatar || "",
-    avatarUrl: user.avatarUrl || "",
-    clearance: user.clearance || "Lvl 4",
-    nodesCount: Number(user.nodesCount || 0),
+    id: String(sanitized._id),
+    email: sanitized.email,
+    username: sanitized.username || "",
+    full_name: sanitized.full_name,
+    name: sanitized.full_name,
+    isVerified: Boolean(sanitized.isVerified),
+    avatar: sanitized.avatar || "",
+    avatarUrl: sanitized.avatarUrl || "",
+    clearance: sanitized.clearance || "Lvl 4",
+    nodesCount: Number(sanitized.nodesCount || 0),
+    showTutorial: sanitized.showTutorial ?? true,
     personalization: {
       role: p.role || "",
       customRole: p.customRole || "",
@@ -225,7 +231,9 @@ export const requireAuth = async (req, res, next) => {
     const payload = jwt.verify(token, process.env.JWT_SECRET, {
       algorithms: ["HS256"],
     });
-    const user = await User.findById(payload.sub).select("_id email username full_name");
+    const user = await User.findById(payload.sub).select(
+      "_id email username full_name ragPreferences",
+    );
 
     if (!user) {
       logger.warn("auth_user_not_found", {
@@ -590,6 +598,46 @@ export const logout = async (req, res) => {
   });
   logger.info("auth_logout_success", { cookie: "token" });
   return res.status(200).json({ message: "Logout successful" });
+};
+
+export const getMe = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).lean();
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+    return res.status(200).json({ user: publicUser(user) });
+  } catch (error) {
+    logger.error("auth_get_me_failed", { error: error.message });
+    return res.status(500).json({ message: "Failed to load user profile" });
+  }
+};
+
+export const updateTutorialFlag = async (req, res) => {
+  try {
+    const forbiddenField = findForbiddenAccountField(req);
+    if (forbiddenField) {
+      return res.status(403).json({
+        message: `Modification of protected field '${forbiddenField}' is forbidden.`,
+      });
+    }
+
+    const nextValue = Boolean(req.body?.showTutorial);
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: { showTutorial: nextValue } },
+      { new: true },
+    ).lean();
+
+    if (!updatedUser) {
+      return res.status(404).json({ message: "User not found" });
+    }
+
+    return res.status(200).json({ showTutorial: updatedUser.showTutorial });
+  } catch (error) {
+    logger.error("auth_tutorial_update_failed", { error: error.message });
+    return res.status(500).json({ message: "Failed to update tutorial preference" });
+  }
 };
 
 export const forgotPassword = async (req, res) => {

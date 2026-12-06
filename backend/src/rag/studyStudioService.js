@@ -12,6 +12,12 @@ import { cleanExtractedText } from "../utils/textCleaner.js";
 const VALID_ROLES = new Set(["student", "teacher", "researcher"]);
 const VALID_DIFFICULTIES = new Set(["easy", "medium", "hard", "mixed"]);
 
+const ROLE_ALLOWED_MODES = {
+  student: new Set(["flashcards", "practice_quiz", "concept_guide"]),
+  teacher: new Set(["exam_paper", "rubric_bank"]),
+  researcher: new Set(["literature_synthesis", "limitations_matrix"]),
+};
+
 const ROLE_DEFAULT_MODE = {
   student: "flashcards",
   teacher: "exam_paper",
@@ -19,19 +25,46 @@ const ROLE_DEFAULT_MODE = {
 };
 
 const MODE_ALIASES = {
-  exam_generator: { role: "teacher", mode: "exam_paper" },
-  exam_bank: { role: "teacher", mode: "exam_paper" },
-  exam_paper: { role: "teacher", mode: "exam_paper" },
-  rubric_bank: { role: "teacher", mode: "rubric_bank" },
-  flashcards: { role: "student", mode: "flashcards" },
-  practice_quiz: { role: "student", mode: "practice_quiz" },
-  quiz: { role: "student", mode: "practice_quiz" },
-  concept_guide: { role: "student", mode: "concept_guide" },
-  research_brief: { role: "researcher", mode: "literature_synthesis" },
-  literature_synthesis: { role: "researcher", mode: "literature_synthesis" },
-  literature_critique: { role: "researcher", mode: "limitations_matrix" },
-  limitations_matrix: { role: "researcher", mode: "limitations_matrix" },
+  exam_generator: "exam_paper",
+  exam_bank: "exam_paper",
+  exam_paper: "exam_paper",
+  rubric_bank: "rubric_bank",
+  flashcards: "flashcards",
+  practice_quiz: "practice_quiz",
+  quiz: "practice_quiz",
+  concept_guide: "concept_guide",
+  research_brief: "literature_synthesis",
+  literature_synthesis: "literature_synthesis",
+  literature_critique: "limitations_matrix",
+  limitations_matrix: "limitations_matrix",
 };
+
+export function isDemoStudioUser(user) {
+  return String(user?.email || "").trim().toLowerCase() === "demo@gmail.com";
+}
+
+export function resolveEffectiveStudioRole(user, requestedRole) {
+  const isDemoAccount = isDemoStudioUser(user);
+  if (isDemoAccount) {
+    const normalized = String(requestedRole || "").trim().toLowerCase();
+    return VALID_ROLES.has(normalized) ? normalized : "student";
+  }
+
+  const domainRole = String(user?.ragPreferences?.domainRole || "")
+    .trim()
+    .toLowerCase();
+  if (
+    domainRole.includes("teacher") ||
+    domainRole.includes("educator") ||
+    domainRole.includes("professor")
+  ) {
+    return "teacher";
+  }
+  if (domainRole.includes("research")) {
+    return "researcher";
+  }
+  return "student";
+}
 
 function makeExcerpt(text = "", maxLen = 380) {
   const cleaned = cleanExtractedText(String(text || ""))
@@ -90,22 +123,19 @@ async function accountTokens(userId, completion) {
   }
 }
 
-function resolveRoleAndMode(rawRole, rawMode) {
-  const normalizedRole = VALID_ROLES.has(String(rawRole || "").toLowerCase())
-    ? String(rawRole).toLowerCase()
-    : null;
-  const alias = MODE_ALIASES[String(rawMode || "").toLowerCase()];
+function resolveRoleAndMode(user, rawRole, rawMode) {
+  const effectiveRole = resolveEffectiveStudioRole(user, rawRole);
+  const canonicalMode = MODE_ALIASES[String(rawMode || "").trim().toLowerCase()] || null;
+  const allowed = ROLE_ALLOWED_MODES[effectiveRole];
 
-  if (alias) {
-    return {
-      role: normalizedRole || alias.role,
-      mode: alias.mode,
-    };
-  }
-  const role = normalizedRole || "student";
+  const effectiveMode =
+    canonicalMode && allowed.has(canonicalMode)
+      ? canonicalMode
+      : ROLE_DEFAULT_MODE[effectiveRole];
+
   return {
-    role,
-    mode: ROLE_DEFAULT_MODE[role],
+    role: effectiveRole,
+    mode: effectiveMode,
   };
 }
 
@@ -358,6 +388,7 @@ function attachDocumentIds(payload, docNameToId, defaultDocId) {
  * Generates role-targeted Study & Exam Studio content across selected PDFs or the entire vault.
  */
 export async function generateStudyStudioContent({
+  user = null,
   userId,
   role = "student",
   mode,
@@ -369,7 +400,17 @@ export async function generateStudyStudioContent({
   topic = "",
   forceRefresh = false,
 }) {
-  const { role: resolvedRole, mode: resolvedMode } = resolveRoleAndMode(role, mode);
+  const effectiveUserId = userId || user?._id;
+  const userRecord =
+    user && user.email !== undefined
+      ? user
+      : await User.findById(effectiveUserId).select("_id email ragPreferences").lean();
+
+  const { role: resolvedRole, mode: resolvedMode } = resolveRoleAndMode(
+    userRecord,
+    role,
+    mode,
+  );
   const normalizedDifficulty = VALID_DIFFICULTIES.has(String(difficulty).toLowerCase())
     ? String(difficulty).toLowerCase()
     : "mixed";
@@ -546,10 +587,21 @@ export async function generateStudyStudioContent({
 
 /**
  * Lists the user's saved Study & Exam Studio artifacts sorted by most recently updated.
+ * Standard users are strictly scoped to their effective role; demo@gmail.com sees all roles.
  */
-export async function listStudyStudioHistory(userId, limit = 20) {
+export async function listStudyStudioHistory(userOrId, limit = 20) {
   const effectiveLimit = Math.max(1, Math.min(50, Number(limit) || 20));
-  return StudyArtifact.find({ userId })
+  const userRecord =
+    userOrId && typeof userOrId === "object" && userOrId.email !== undefined
+      ? userOrId
+      : await User.findById(userOrId).select("_id email ragPreferences").lean();
+
+  const filter = { userId: userRecord._id };
+  if (!isDemoStudioUser(userRecord)) {
+    filter.role = resolveEffectiveStudioRole(userRecord);
+  }
+
+  return StudyArtifact.find(filter)
     .sort({ updatedAt: -1 })
     .limit(effectiveLimit)
     .lean();

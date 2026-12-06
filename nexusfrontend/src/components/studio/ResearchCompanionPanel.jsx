@@ -350,7 +350,7 @@ export default function ResearchCompanionPanel({
   const currentCard = data.flashcards[cardIndex] || null;
 
   return (
-    <div className="flex flex-col h-full min-h-[620px] w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] select-none">
+    <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] select-none">
       {/* Frosted Alabaster Header & Role Lens Switcher */}
       <div className="px-4 py-3 border-b border-[#E6E2DA] bg-[#FAF9F6]/90 backdrop-blur-md space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">

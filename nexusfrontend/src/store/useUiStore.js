@@ -30,6 +30,11 @@ export const useUiStore = create((set, get) => ({
   setIsPdfFocusMode: (isPdfFocusMode) =>
     set({ isPdfFocusMode: Boolean(isPdfFocusMode) }),
 
+  // Guided Onboarding Tutorial Isolation Flag
+  isTutorialActive: false,
+  setIsTutorialActive: (isTutorialActive) =>
+    set({ isTutorialActive: Boolean(isTutorialActive) }),
+
   // Persistent Atomic PDF Citation Preview State
   pdfPreview: {
     isOpen: false,

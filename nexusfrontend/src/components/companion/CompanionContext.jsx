@@ -5,8 +5,10 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
+  useRef,
 } from "react";
 
 export const COMPANION_AURAS = {
@@ -89,41 +91,51 @@ export function CompanionProvider({
       idleThoughtsEnabled: true,
       hoverReactionsEnabled: true,
       isSleeping: false,
+      enabled: true,
     }),
     [defaultAura, defaultPersonality]
   );
 
   const [config, setConfig] = useState(initialConfig);
+  const configRef = useRef(initialConfig);
   const [spotlightTarget, setSpotlightTarget] = useState(null);
+  const [tourBubble, setTourBubble] = useState(null);
 
-  // Hydrate persisted preferences safely after mount
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      try {
-        const raw = window.localStorage.getItem(storageKey);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (parsed.skin === "indigo") parsed.skin = "gel-indigo";
-          setConfig((prev) => ({ ...prev, ...parsed }));
-        }
-      } catch {
-        // ignore storage errors
+  const useIsoLayoutEffect =
+    typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+  // Hydrate persisted preferences synchronously on client mount
+  useIsoLayoutEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed.aura && !parsed.skin) parsed.skin = parsed.aura;
+        if (parsed.skin === "indigo") parsed.skin = "gel-indigo";
+        setConfig((prev) => {
+          const next = { ...prev, ...parsed };
+          configRef.current = next;
+          return next;
+        });
       }
-    });
-    return () => cancelAnimationFrame(raf);
+    } catch {
+      // ignore storage errors
+    }
   }, [storageKey]);
 
   const updateConfig = useCallback(
     (patch) => {
-      setConfig((prev) => {
-        const next = { ...prev, ...patch };
-        try {
-          window.localStorage.setItem(storageKey, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
+      const next = { ...configRef.current, ...patch };
+      if (next.skin) {
+        next.aura = next.skin;
+      }
+      configRef.current = next;
+      setConfig(next);
+      try {
+        window.localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
     },
     [storageKey]
   );
@@ -147,6 +159,10 @@ export function CompanionProvider({
     setSpotlightTarget(null);
   }, []);
 
+  const clearTourBubble = useCallback(() => {
+    setTourBubble(null);
+  }, []);
+
   const triggerDizzyAngrySequence = useCallback(() => {
     if (typeof window === "undefined") return;
     window.dispatchEvent(new CustomEvent("companion:shake"));
@@ -157,6 +173,8 @@ export function CompanionProvider({
     [updateConfig]
   );
 
+  const isTourLocked = Boolean(spotlightTarget?.active || tourBubble);
+
   const value = {
     name: defaultName,
     config,
@@ -165,6 +183,10 @@ export function CompanionProvider({
     spotlightTarget,
     setSpotlightTarget,
     clearSpotlight,
+    tourBubble,
+    setTourBubble,
+    clearTourBubble,
+    isTourLocked,
     setPersonality: (personality) => updateConfig({ personality }),
     setSkin: setAura,
     setAura,
@@ -173,6 +195,7 @@ export function CompanionProvider({
     toggleHoverReactions: () =>
       updateConfig({ hoverReactionsEnabled: !config.hoverReactionsEnabled }),
     setIsSleeping: (isSleeping) => updateConfig({ isSleeping: Boolean(isSleeping) }),
+    setEnabled: (enabled) => updateConfig({ enabled: Boolean(enabled) }),
     react,
     nudge,
     triggerDizzyAngrySequence,
@@ -214,6 +237,10 @@ export function useCompanion() {
     spotlightTarget: null,
     setSpotlightTarget: () => {},
     clearSpotlight: () => {},
+    tourBubble: null,
+    setTourBubble: () => {},
+    clearTourBubble: () => {},
+    isTourLocked: false,
     setPersonality: () => {},
     setSkin: () => {},
     setAura: () => {},

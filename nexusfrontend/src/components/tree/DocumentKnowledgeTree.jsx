@@ -422,7 +422,7 @@ function DocumentKnowledgeTreeInner({
   };
 
   return (
-    <div className="flex flex-col h-full min-h-[620px] w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] select-none relative">
+    <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] select-none relative">
       {/* Clean Frosted Alabaster Top Toolbar */}
       <div className="px-3.5 py-2.5 border-b border-[#E6E2DA] bg-[#FAF9F6]/90 backdrop-blur-md flex flex-wrap items-center justify-between gap-2 shrink-0">
         {/* Left: View Switcher + Topic Counter Pill */}

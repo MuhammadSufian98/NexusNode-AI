@@ -89,6 +89,7 @@ const DocumentCard = React.memo(function DocumentCard({
   return (
     <motion.div
       variants={itemVariants}
+      data-tour-target={doc.isTutorialDummy ? "tutorial-dummy-doc" : undefined}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();

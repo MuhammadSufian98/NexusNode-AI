@@ -5,8 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import {
-  PanelLeftOpen,
-  PanelLeftClose,
+  Menu,
   X,
   ChevronDown,
   Bell,
@@ -61,6 +60,11 @@ const BlobCompanion = dynamic(
   { ssr: false }
 );
 
+const GuidedTourOverlay = dynamic(
+  () => import("@/components/onboarding/GuidedTourOverlay"),
+  { ssr: false }
+);
+
 export default function Dashboard() {
   const router = useRouter();
   const activeSection = useUiStore((state) => state.activeSection);
@@ -78,6 +82,7 @@ export default function Dashboard() {
   const documents = useDocumentStore((state) => state.documents) || [];
   const selectDocument = useDocumentStore((state) => state.selectDocument);
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
+  const [isTourOpen, setIsTourOpen] = useState(false);
 
   const {
     user,
@@ -86,6 +91,7 @@ export default function Dashboard() {
     fetchMe,
     isAuthenticated,
     authChecked,
+    loading: authLoading,
     serverOffline,
   } = useAuth();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -122,6 +128,7 @@ export default function Dashboard() {
   const menuRef = useRef(null);
   const notifRef = useRef(null);
   const globalFileInputRef = useRef(null);
+  const hasAutoTriggeredRef = useRef(false);
 
   // Synchronize URL search params (?page=...) on mount & browser back/forward navigation
   useEffect(() => {
@@ -183,6 +190,23 @@ export default function Dashboard() {
       router.replace("/auth/login");
     }
   }, [authChecked, isAuthenticated, serverOffline, router]);
+
+  // Listen for manual tour replay (Settings / Nexo menu)
+  useEffect(() => {
+    const handleReplay = () => setIsTourOpen(true);
+    window.addEventListener("nexus:start-tour", handleReplay);
+    return () => window.removeEventListener("nexus:start-tour", handleReplay);
+  }, []);
+
+  // Strict backend showTutorial auto-launch: only once per mount when user.showTutorial === true
+  useEffect(() => {
+    if (!authChecked || authLoading || !isAuthenticated || !user) return;
+    if (user.showTutorial === true && !hasAutoTriggeredRef.current) {
+      hasAutoTriggeredRef.current = true;
+      const timerId = setTimeout(() => setIsTourOpen(true), 350);
+      return () => clearTimeout(timerId);
+    }
+  }, [authChecked, authLoading, isAuthenticated, user]);
 
   const sectionMeta = useMemo(() => {
     switch (activeSection) {
@@ -291,9 +315,10 @@ export default function Dashboard() {
     <CompanionProvider
       defaultName="Nexo"
       dialogueOverrides={NEXUS_COMPANION_LINES}
+      onStartTour={() => setIsTourOpen(true)}
     >
       <WorkspaceErrorBoundary>
-      <div className="h-dvh w-screen bg-canvas p-2.5 sm:p-3.5 gap-3 flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden relative">
+      <div className="h-dvh w-full max-w-full bg-canvas p-2 sm:p-3 lg:p-4 gap-3 flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden overflow-x-hidden relative">
       <Toaster
         position="top-right"
         toastOptions={{
@@ -334,42 +359,18 @@ export default function Dashboard() {
         {/* FLOATING MINIMALIST TOP HEADER                            */}
         {/* ========================================================= */}
         {!isPdfFocusMode && (
-          <header className="h-14 rounded-2xl border border-border-subtle bg-surface shadow-xs px-3.5 sm:px-5 flex items-center justify-between shrink-0 z-30">
+          <header className="h-14 rounded-2xl border border-border-subtle bg-surface/90 backdrop-blur-md shadow-xs px-3 sm:px-5 flex items-center justify-between gap-2 shrink-0 z-30 min-w-0">
             {/* LEFT: Explicit Sidebar Toggle, Section Title & Status Pill */}
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
               <button
                 type="button"
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 rounded-xl flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer"
-                title="Toggle sidebar"
-                aria-label="Toggle sidebar"
+                className="lg:hidden min-w-[40px] min-h-[40px] -ml-1 rounded-xl flex items-center justify-center text-text-secondary hover:text-text-primary hover:bg-surface-elevated transition-colors cursor-pointer shrink-0"
+                title="Open navigation menu"
+                aria-label="Open navigation menu"
               >
-                <PanelLeftOpen size={18} />
+                <Menu size={18} />
               </button>
-
-              {!sidebarOpen && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-border-subtle bg-surface-elevated hover:border-accent hover:text-accent text-text-secondary transition-colors cursor-pointer shrink-0"
-                  title="Toggle sidebar"
-                  aria-label="Toggle sidebar"
-                >
-                  <PanelLeftOpen size={16} />
-                </button>
-              )}
-
-              {sidebarOpen && (
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(false)}
-                  className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-xl border border-border-subtle bg-surface-elevated hover:border-accent hover:text-accent text-text-secondary transition-colors cursor-pointer shrink-0"
-                  title="Toggle sidebar"
-                  aria-label="Toggle sidebar"
-                >
-                  <PanelLeftClose size={16} />
-                </button>
-              )}
 
               <div className="flex items-center gap-2.5 min-w-0">
                 <h1 className="text-base font-semibold tracking-tight text-text-primary leading-tight truncate">
@@ -800,6 +801,10 @@ export default function Dashboard() {
         onClose={() => setIsPersonalizationModalOpen(false)}
       />
       <BlobCompanion />
+      <GuidedTourOverlay
+        isOpen={isTourOpen}
+        onClose={() => setIsTourOpen(false)}
+      />
       </div>
     </WorkspaceErrorBoundary>
     </CompanionProvider>

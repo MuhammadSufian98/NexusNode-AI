@@ -31,10 +31,14 @@ import {
   Award,
   FlaskConical,
   AlertTriangle,
+  History,
+  Check,
+  SlidersHorizontal,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { documentsApi } from "@/services/documentsApi";
 import { triggerNexoReaction } from "@/lib/nexoEvents";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import {
   exportStudioToPdf,
   exportStudioMarkdown,
@@ -49,17 +53,100 @@ const PERSONA_TABS = [
 
 const ROLE_MODES = {
   student: [
-    { id: "flashcards", label: "Active-Recall Flashcards" },
-    { id: "practice_quiz", label: "Self-Grading Quiz" },
-    { id: "concept_guide", label: "Concept Study Guide" },
+    {
+      id: "flashcards",
+      apiMode: "flashcards",
+      label: "Active-Recall Flashcards",
+      icon: Layers,
+      description:
+        "Turns key definitions & concepts into flip cards with exact page citations.",
+      example:
+        "Front: What is Dense + BM25 Fusion? Back: Combines semantic vectors with lexical matching (p. 4).",
+    },
+    {
+      id: "practice_quiz",
+      apiMode: "practice_quiz",
+      label: "Self-Check Practice Quiz",
+      icon: ListChecks,
+      description:
+        "Creates 5–10 multiple-choice questions with instant grading & explanations.",
+      example:
+        "Q1: Which embedding dimension is used locally? A) 384-dim MiniLM-L6-v2 ✓ (Instant rationale).",
+    },
+    {
+      id: "concept_guide",
+      apiMode: "concept_guide",
+      label: "1-Page Concept Brief",
+      icon: Lightbulb,
+      description:
+        "Summarizes core takeaways and formulas into a crisp revision sheet.",
+      example:
+        "Structured concept breakdown with key terms, formulas, and page-grounded examples.",
+    },
   ],
   teacher: [
-    { id: "exam_paper", label: "Full Exam Paper" },
-    { id: "rubric_bank", label: "Question & Rubric Bank" },
+    {
+      id: "exam_paper",
+      apiMode: "exam_paper",
+      label: "Exam Paper + Marking Key",
+      icon: GraduationCap,
+      description:
+        "Builds a structured exam paper with separate Student & Answer Key PDFs.",
+      example:
+        "Section A: MCQs (2m each) • Section B: Short Answer (5m) + complete marking rubric.",
+    },
+    {
+      id: "rubric_bank",
+      apiMode: "rubric_bank",
+      label: "Grading Rubric Bank",
+      icon: Award,
+      description:
+        "Generates open-ended assessment questions with point-by-point rubrics.",
+      example:
+        "Prompt + 5-point criteria breakdown (Concept accuracy 2pt, Evidence 2pt, Clarity 1pt).",
+    },
+    {
+      id: "lecture_brief",
+      apiMode: "concept_guide",
+      label: "Lecture Teaching Brief",
+      icon: BookOpen,
+      description:
+        "Extracts key learning objectives and discussion prompts from your PDFs.",
+      example:
+        "3 core learning objectives, worked examples, and seminar discussion questions.",
+    },
   ],
   researcher: [
-    { id: "literature_synthesis", label: "Cross-Paper Literature Synthesis" },
-    { id: "limitations_matrix", label: "Limitations & Research Gaps Matrix" },
+    {
+      id: "literature_synthesis",
+      apiMode: "literature_synthesis",
+      label: "Literature Synthesis",
+      icon: FlaskConical,
+      description:
+        "Compares methodology, claims, and metrics across your selected papers.",
+      example:
+        "Cross-paper thematic synthesis + side-by-side methodology comparison table.",
+    },
+    {
+      id: "limitations_matrix",
+      apiMode: "limitations_matrix",
+      label: "Limitations & Research Gaps",
+      icon: AlertTriangle,
+      description:
+        "Identifies methodological weaknesses and open future-work directions.",
+      example:
+        "Limitation: Small benchmark sample (p. 9) → Future direction: Cross-domain evaluation.",
+    },
+    {
+      id: "evidence_cards",
+      apiMode: "literature_synthesis",
+      label: "Citation Evidence Cards",
+      icon: FileText,
+      description:
+        "Extracts verbatim empirical findings anchored to exact page numbers.",
+      example:
+        "Finding: 94.2% exact-match accuracy • Verbatim quote + [Research Paper.pdf • p. 4].",
+    },
   ],
 };
 
@@ -314,16 +401,39 @@ export default function StudyExamStudio({
   user = null,
   onJumpToPage,
 }) {
+  const isDemoUser =
+    String(user?.email || "").trim().toLowerCase() === "demo@gmail.com";
+  const allowExport = isDemoUser || user?.features?.allowExport !== false;
+  const userKey = String(user?.id || user?._id || user?.email || "");
   const initialPersona = useMemo(() => resolveInitialPersona(user), [user]);
-  const [persona, setPersona] = useState(initialPersona);
-  const [mode, setMode] = useState(() => ROLE_MODES[initialPersona][0].id);
+  const [persona, setPersona] = useState(() =>
+    isDemoUser ? "student" : initialPersona
+  );
+  const [mode, setMode] = useState(
+    () => ROLE_MODES[isDemoUser ? "student" : initialPersona][0].id
+  );
 
-  // Role-specific parameters (unified custom count 3-30)
-  const [difficulty, setDifficulty] = useState("Mixed");
-  const [itemCount, setItemCount] = useState(10);
-  const [teacherTypes, setTeacherTypes] = useState(["MCQs", "Short Answer"]);
-  const [researchDepth, setResearchDepth] = useState("Comprehensive");
-  const [topicFocus, setTopicFocus] = useState("");
+  // Sync assigned role whenever user loads/changes (for non-demo accounts)
+  useEffect(() => {
+    if (!isDemoUser && persona !== initialPersona) {
+      setPersona(initialPersona);
+      setMode(ROLE_MODES[initialPersona][0].id);
+      setLibraryFilter("all");
+      setCardIndex(0);
+      setIsFlipped(false);
+      setQuizAnswers({});
+      setQuizSeconds(0);
+    }
+  }, [isDemoUser, initialPersona, persona]);
+
+  // Role-specific parameters (simplified 3-step controls)
+  const [difficulty, setDifficulty] = useState("Medium");
+  const [itemCount, setItemCount] = useState(5);
+  const [teacherTypes] = useState(["MCQs", "Short Answer"]);
+  const [researchDepth, setResearchDepth] = useState("concise");
+  const [isDocPickerOpen, setIsDocPickerOpen] = useState(false);
+  const [isSetupExpanded, setIsSetupExpanded] = useState(true);
+  const [isHistoryDrawerOpen, setIsHistoryDrawerOpen] = useState(false);
 
   // Data source scope
   const [scopeMode, setScopeMode] = useState("all"); // "all" | "selected"
@@ -351,6 +461,11 @@ export default function StudyExamStudio({
     () => ROLE_MODES[persona].find((m) => m.id === mode) || ROLE_MODES[persona][0],
     [persona, mode]
   );
+  const effectiveApiMode = activeModeObj?.apiMode || mode;
+  const showDifficultyControl =
+    effectiveApiMode === "practice_quiz" ||
+    effectiveApiMode === "exam_paper" ||
+    effectiveApiMode === "rubric_bank";
 
   const roleHistory = useMemo(
     () => historyItems.filter((h) => h.role === persona),
@@ -362,9 +477,13 @@ export default function StudyExamStudio({
     return roleHistory.filter((h) => h.mode === libraryFilter);
   }, [roleHistory, libraryFilter]);
 
-  // Fetch saved studio history on mount
+  // Clear cached Studio artifacts on account switch & fetch saved studio history
   useEffect(() => {
     let active = true;
+    setHistoryItems([]);
+    setResult(null);
+    setQuizAnswers({});
+    setError("");
     documentsApi
       .fetchStudyStudioHistory()
       .then((res) => {
@@ -383,10 +502,11 @@ export default function StudyExamStudio({
           )
           .filter(Boolean);
         setHistoryItems(normalized);
-        const firstForRole = normalized.find((h) => h.role === initialPersona);
+        const targetRole = isDemoUser ? "student" : initialPersona;
+        const firstForRole = normalized.find((h) => h.role === targetRole);
         if (firstForRole) {
           setResult(firstForRole);
-          if (ROLE_MODES[initialPersona].some((m) => m.id === firstForRole.mode)) {
+          if (ROLE_MODES[targetRole].some((m) => m.id === firstForRole.mode)) {
             setMode(firstForRole.mode);
           }
         }
@@ -397,7 +517,7 @@ export default function StudyExamStudio({
     return () => {
       active = false;
     };
-  }, [initialPersona]);
+  }, [userKey, isDemoUser, initialPersona]);
 
   const handlePersonaChange = (nextPersona) => {
     setPersona(nextPersona);
@@ -541,23 +661,28 @@ export default function StudyExamStudio({
           scope: scopeMode === "all" ? "all" : "specific",
           role: persona,
           persona,
-          mode,
-          difficulty: persona === "researcher" ? undefined : difficulty,
+          mode: effectiveApiMode,
+          difficulty: showDifficultyControl ? difficulty : undefined,
           questionTypes:
             persona === "teacher"
               ? teacherTypes
-              : mode === "practice_quiz"
+              : effectiveApiMode === "practice_quiz"
               ? ["MCQs"]
               : undefined,
           questionCount: persona === "researcher" ? undefined : clampedCount,
           depth: persona === "researcher" ? researchDepth.toLowerCase() : undefined,
-          topicFocus: topicFocus.trim() || undefined,
           ...(forceRefresh ? { forceRefresh: true } : {}),
         };
 
         const response = await documentsApi.generateStudyStudio(reqPayload);
-        const normalized = normalizeStudioPayload(response, persona, mode, false);
+        const normalized = normalizeStudioPayload(
+          response,
+          persona,
+          effectiveApiMode,
+          false
+        );
         setResult(normalized);
+        setIsSetupExpanded(false);
         setHistoryItems((prev) => [
           normalized,
           ...prev.filter((h) => h.id !== normalized.id),
@@ -582,12 +707,12 @@ export default function StudyExamStudio({
       effectiveDocIds,
       scopeMode,
       persona,
-      mode,
+      effectiveApiMode,
+      showDifficultyControl,
       difficulty,
       teacherTypes,
       itemCount,
       researchDepth,
-      topicFocus,
     ]
   );
 
@@ -610,11 +735,7 @@ export default function StudyExamStudio({
   const renderedMode = result?.mode || mode;
   const renderedModeBadge =
     MODE_BADGES[renderedMode] || MODE_BADGES.exam_paper;
-  const artifactTitle =
-    result?.title ||
-    (topicFocus.trim()
-      ? `${activeModeObj.label}: ${topicFocus.trim()}`
-      : activeModeObj.label);
+  const artifactTitle = result?.title || activeModeObj.label;
 
   const contextPdfNames = useMemo(() => {
     if (result?.documentNames?.length > 0) return result.documentNames;
@@ -636,31 +757,23 @@ export default function StudyExamStudio({
     scopeLabel: contextPdfNames.length > 0 ? contextPdfNames.join(", ") : scopeLabel,
     role: persona,
     difficulty: result?.difficulty || difficulty,
-    topicFocus,
+    topicFocus: "",
   };
 
-  const isPreviewRole =
-    user?.email?.toLowerCase() === "demo@gmail.com" || persona !== initialPersona;
+  const activeRoleTab = useMemo(
+    () => PERSONA_TABS.find((t) => t.id === persona) || PERSONA_TABS[0],
+    [persona]
+  );
+  const ActiveRoleIcon = activeRoleTab.icon;
   const currentCard = result?.items?.[cardIndex] || null;
 
   return (
-    <div className="flex flex-col lg:flex-row h-full min-h-0 w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] rounded-2xl border border-[#E6E2DA]">
-      {/* LEFT CONFIGURATION RAIL */}
-      <aside className="w-full lg:w-[340px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#E6E2DA] bg-[#F5F3EE]/70 p-5 overflow-y-auto custom-scrollbar flex flex-col justify-between gap-5">
-        <div className="space-y-5">
-          {/* 1. Persona Role Tabs */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                Persona Lens
-              </span>
-              {isPreviewRole && (
-                <span className="px-2 py-0.5 rounded-full bg-[#D95D39]/10 border border-[#D95D39]/25 font-mono text-[9px] font-semibold text-[#D95D39]">
-                  Preview Role
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EBE6DC]/70 border border-[#E6E2DA]">
+    <div className="flex flex-col h-full min-h-0 w-full overflow-hidden bg-[#FAF9F6] text-[#1C1917] rounded-2xl border border-[#E6E2DA] relative">
+      {/* TOP BAR: Role Lens / Badge + Saved History Toggle + Export Actions */}
+      <header className="shrink-0 border-b border-[#E6E2DA] bg-white/90 backdrop-blur-md px-3.5 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 z-20">
+        <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+          {isDemoUser ? (
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#F5F2EB] border border-[#E6E2DA]">
               {PERSONA_TABS.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = persona === tab.id;
@@ -669,7 +782,7 @@ export default function StudyExamStudio({
                     key={tab.id}
                     type="button"
                     onClick={() => handlePersonaChange(tab.id)}
-                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                    className={`flex items-center gap-1.5 py-1 px-2.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                       isActive
                         ? "bg-white text-[#D95D39] border border-[#E6E2DA] shadow-2xs"
                         : "text-[#57534E] hover:text-[#1C1917] border border-transparent"
@@ -681,287 +794,47 @@ export default function StudyExamStudio({
                 );
               })}
             </div>
-          </div>
-
-          {/* 2. Role-Specific Mode & Parameter Controls */}
-          <div className="space-y-3 pt-1 border-t border-[#E6E2DA]">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-              {persona === "student"
-                ? "Study Mode"
-                : persona === "teacher"
-                ? "Assessment Format"
-                : "Research Workflow"}
-            </span>
-            <div className="space-y-1.5">
-              {ROLE_MODES[persona].map((m) => {
-                const isActive = mode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setMode(m.id)}
-                    className={`w-full text-left px-3 py-2 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                      isActive
-                        ? "bg-white border-[#D95D39] text-[#D95D39] font-semibold shadow-2xs"
-                        : "bg-white/60 hover:bg-white border-[#E6E2DA] text-[#1C1917]"
-                    }`}
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {persona !== "researcher" && (
-              <>
-                <div className="space-y-1.5 pt-1">
-                  <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                    Difficulty {persona === "teacher" ? "Tier" : ""}
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {DIFFICULTIES.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setDifficulty(d)}
-                        className={`px-2.5 py-1 rounded-full border text-[11px] font-medium cursor-pointer ${
-                          difficulty === d
-                            ? "bg-[#D95D39] text-white border-[#D95D39]"
-                            : "bg-white text-[#57534E] border-[#E6E2DA] hover:text-[#1C1917]"
-                        }`}
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {persona === "teacher" && (
-                  <div className="space-y-1.5">
-                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                      Question Types
-                    </label>
-                    <div className="space-y-1">
-                      {TEACHER_QUESTION_TYPES.map((qt) => (
-                        <label
-                          key={qt}
-                          className="flex items-center gap-2 text-xs text-[#1C1917] cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={teacherTypes.includes(qt)}
-                            onChange={() => handleToggleTeacherType(qt)}
-                            className="accent-[#D95D39]"
-                          />
-                          <span>{qt}</span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Preset Pills (5, 10, 15, 20) + Custom Number Input (3–30) */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                      {persona === "teacher" ? "Question Count" : "Item / Card Count"}
-                    </label>
-                    <span className="font-mono text-[10px] text-[#8C857B]">
-                      3–30
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="grid grid-cols-4 gap-1 flex-1">
-                      {COUNT_PRESETS.map((cnt) => (
-                        <button
-                          key={cnt}
-                          type="button"
-                          onClick={() => setItemCount(cnt)}
-                          className={`py-1.5 rounded-lg border font-mono text-xs font-semibold cursor-pointer transition-colors ${
-                            Number(itemCount) === cnt
-                              ? "bg-[#D95D39] text-white border-[#D95D39]"
-                              : "bg-white text-[#57534E] border-[#E6E2DA] hover:text-[#1C1917]"
-                          }`}
-                        >
-                          {cnt}
-                        </button>
-                      ))}
-                    </div>
-                    <input
-                      type="number"
-                      min={3}
-                      max={30}
-                      value={itemCount}
-                      onChange={(e) => setItemCount(e.target.value)}
-                      onBlur={(e) => setItemCount(clampCount(e.target.value))}
-                      aria-label="Custom count (3 to 30)"
-                      className="w-14 py-1.5 px-2 rounded-lg bg-white border border-[#E6E2DA] focus:border-[#D95D39] font-mono text-xs font-semibold text-center text-[#1C1917] outline-none"
-                    />
-                  </div>
-                </div>
-              </>
-            )}
-
-            {persona === "researcher" && (
-              <div className="space-y-1.5 pt-1">
-                <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                  Depth
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {RESEARCHER_DEPTHS.map((dp) => (
-                    <button
-                      key={dp}
-                      type="button"
-                      onClick={() => setResearchDepth(dp)}
-                      className={`py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                        researchDepth === dp
-                          ? "bg-[#D95D39] text-white border-[#D95D39]"
-                          : "bg-white text-[#57534E] border-[#E6E2DA]"
-                      }`}
-                    >
-                      {dp}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-1.5 pt-1">
-              <label className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-                {persona === "researcher"
-                  ? "Research Question / Focus"
-                  : "Topic Focus (Optional)"}
-              </label>
-              <input
-                type="text"
-                value={topicFocus}
-                onChange={(e) => setTopicFocus(e.target.value)}
-                placeholder={
-                  persona === "researcher"
-                    ? "e.g. Compare methodology limitations..."
-                    : "e.g. Chapter 4, Attention Mechanisms..."
-                }
-                className="w-full px-3 py-2 text-xs bg-white border border-[#E6E2DA] focus:border-[#D95D39] rounded-xl outline-none text-[#1C1917] placeholder-[#8C857B]"
-              />
-            </div>
-          </div>
-
-          {/* 3. Data Source Selector */}
-          <div className="space-y-2 pt-2 border-t border-[#E6E2DA]">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#57534E]">
-              Data Source
-            </span>
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EBE6DC]/70 border border-[#E6E2DA]">
-              <button
-                type="button"
-                onClick={() => setScopeMode("all")}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                  scopeMode === "all"
-                    ? "bg-white text-[#D95D39] border border-[#E6E2DA] shadow-2xs"
-                    : "text-[#57534E] hover:text-[#1C1917]"
-                }`}
-              >
-                All Vault PDFs ({readyDocuments.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setScopeMode("selected")}
-                className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold cursor-pointer ${
-                  scopeMode === "selected"
-                    ? "bg-white text-[#D95D39] border border-[#E6E2DA] shadow-2xs"
-                    : "text-[#57534E] hover:text-[#1C1917]"
-                }`}
-              >
-                Selected PDFs
-              </button>
-            </div>
-
-            {persona === "researcher" && scopeMode === "all" && (
-              <p className="text-[11px] leading-relaxed text-[#57534E] bg-white/80 border border-[#E6E2DA] rounded-xl px-2.5 py-2">
-                <strong className="text-[#D95D39]">Tip:</strong> Select 2–3 related research papers (e.g., Attention Is All You Need + RAG Survey + Self-RAG) for the sharpest cross-paper synthesis.
-              </p>
-            )}
-
-            {scopeMode === "selected" && (
-              <div className="max-h-36 overflow-y-auto custom-scrollbar space-y-1 p-2 rounded-xl bg-white border border-[#E6E2DA]">
-                {readyDocuments.map((doc) => {
-                  const id = String(doc.id || doc._id);
-                  const checked = selectedDocIds.includes(id);
-                  return (
-                    <label
-                      key={id}
-                      className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg hover:bg-[#FAF9F6] text-xs cursor-pointer"
-                    >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setSelectedDocIds((prev) =>
-                              prev.includes(id)
-                                ? prev.filter((x) => x !== id)
-                                : [...prev, id]
-                            )
-                          }
-                          className="accent-[#D95D39]"
-                        />
-                        <span className="truncate text-[11px] font-medium text-[#1C1917]">
-                          {doc.name}
-                        </span>
-                      </span>
-                      <span className="font-mono text-[10px] text-[#8C857B] shrink-0">
-                        {doc.pages || 1}p
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* 4. Primary Action Button */}
-        <button
-          type="button"
-          disabled={loading || effectiveDocIds.length === 0}
-          onClick={() => handleGenerate(false)}
-          className="w-full bg-[#D95D39] hover:bg-[#C24E2C] text-white font-medium rounded-xl py-2.5 px-4 text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 shrink-0"
-        >
-          {loading ? (
-            <>
-              <Loader2 size={14} className="animate-spin" />
-              <span>Generating…</span>
-            </>
           ) : (
-            <>
-              <Sparkles size={14} />
-              <span>Generate {activeModeObj.label}</span>
-            </>
-          )}
-        </button>
-      </aside>
-
-      {/* RIGHT EDITORIAL OUTPUT CANVAS */}
-      <main className="flex-1 flex flex-col h-full min-h-0 overflow-hidden bg-[#FAF9F6]">
-        {/* Sticky Top Action & Export Bar */}
-        <header className="h-14 shrink-0 border-b border-[#E6E2DA] bg-white/80 backdrop-blur-sm px-4 sm:px-6 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h1 className="text-xs sm:text-sm font-semibold text-[#1C1917] truncate">
-              {artifactTitle}
-            </h1>
-            <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full bg-[#F5F2EB] border border-[#E6E2DA] font-mono text-[10px] text-[#57534E] shrink-0">
-              {scopeLabel}
-            </span>
-            {renderedMode === "practice_quiz" && result?.items?.length > 0 && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#D95D39]/10 text-[#D95D39] font-mono text-[10px] font-semibold shrink-0">
-                <Clock size={11} />
-                <span>{formatTime(quizSeconds)}</span>
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#F5F2EB] border border-[#E6E2DA]">
+              <ActiveRoleIcon size={13} className="text-[#D95D39]" />
+              <span className="text-xs font-bold text-[#1C1917]">
+                {activeRoleTab.label} Studio
               </span>
-            )}
-          </div>
+            </div>
+          )}
 
           {result && (
-            <div className="flex items-center gap-2 flex-wrap justify-end">
+            <button
+              type="button"
+              onClick={() => setIsSetupExpanded((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+                isSetupExpanded
+                  ? "bg-[#D95D39]/10 border-[#D95D39]/35 text-[#D95D39]"
+                  : "bg-white hover:bg-[#F5F2EB] border-[#E6E2DA] text-[#1C1917]"
+              }`}
+            >
+              <SlidersHorizontal size={12} />
+              <span>{isSetupExpanded ? "Hide Setup" : "New / Setup"}</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          <button
+            type="button"
+            onClick={() => setIsHistoryDrawerOpen((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition-colors ${
+              isHistoryDrawerOpen
+                ? "bg-[#1C1917] text-white border-[#1C1917]"
+                : "bg-white hover:bg-[#F5F2EB] border-[#E6E2DA] text-[#1C1917]"
+            }`}
+          >
+            <History size={12} />
+            <span>Saved History ({roleHistory.length})</span>
+          </button>
+
+          {result && (
+            <>
               <button
                 type="button"
                 disabled={loading}
@@ -973,7 +846,7 @@ export default function StudyExamStudio({
                   size={12}
                   className={`text-[#D95D39] ${loading ? "animate-spin" : ""}`}
                 />
-                <span>Regenerate</span>
+                <span className="hidden sm:inline">Regenerate</span>
               </button>
 
               {persona === "teacher" && result.items.length > 0 && (
@@ -989,41 +862,45 @@ export default function StudyExamStudio({
                   >
                     {showMarkingScheme ? <EyeOff size={12} /> : <Eye size={12} />}
                     <span className="hidden md:inline">
-                      {showMarkingScheme ? "Hide Marking Scheme" : "Show Marking Scheme"}
+                      {showMarkingScheme ? "Hide Key" : "Show Key"}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await exportStudioToPdf(result, {
-                        ...exportMeta,
-                        includeAnswers: false,
-                      });
-                      toast.success("Student Paper PDF downloaded");
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#E6E2DA] text-[11px] font-semibold text-[#1C1917] cursor-pointer"
-                  >
-                    <Download size={12} />
-                    <span>Student Paper (PDF)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await exportStudioToPdf(result, {
-                        ...exportMeta,
-                        includeAnswers: true,
-                      });
-                      toast.success("Teacher Key & Rubric PDF downloaded");
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#D95D39] hover:bg-[#C24E2C] text-white text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Download size={12} />
-                    <span>Teacher Key &amp; Rubric (PDF)</span>
-                  </button>
+                  {allowExport && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await exportStudioToPdf(result, {
+                            ...exportMeta,
+                            includeAnswers: false,
+                          });
+                          toast.success("Student Paper PDF downloaded");
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#E6E2DA] text-[11px] font-semibold text-[#1C1917] cursor-pointer"
+                      >
+                        <Download size={12} />
+                        <span>Student PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await exportStudioToPdf(result, {
+                            ...exportMeta,
+                            includeAnswers: true,
+                          });
+                          toast.success("Teacher Key & Rubric PDF downloaded");
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#D95D39] hover:bg-[#C24E2C] text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        <Download size={12} />
+                        <span>Key PDF</span>
+                      </button>
+                    </>
+                  )}
                 </>
               )}
 
-              {persona === "student" && (
+              {allowExport && persona !== "teacher" && (
                 <>
                   <button
                     type="button"
@@ -1032,12 +909,12 @@ export default function StudyExamStudio({
                         ...exportMeta,
                         includeAnswers: true,
                       });
-                      toast.success("Study Sheet PDF downloaded");
+                      toast.success("PDF exported");
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#D95D39] hover:bg-[#C24E2C] text-white text-[11px] font-semibold cursor-pointer"
                   >
                     <Download size={12} />
-                    <span>Export Study Sheet (PDF)</span>
+                    <span>Export PDF</span>
                   </button>
                   {renderedMode === "flashcards" && result.items.length > 0 && (
                     <button
@@ -1049,184 +926,450 @@ export default function StudyExamStudio({
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#E6E2DA] text-[11px] font-semibold text-[#1C1917] cursor-pointer"
                     >
                       <Download size={12} />
-                      <span>Flashcards CSV</span>
+                      <span className="hidden sm:inline">CSV</span>
                     </button>
                   )}
                 </>
               )}
 
-              {persona === "researcher" && (
+              {allowExport && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    await exportStudioToPdf(result, {
-                      ...exportMeta,
-                      includeAnswers: true,
-                    });
-                    toast.success("Literature Brief PDF downloaded");
+                  onClick={() => {
+                    exportStudioMarkdown(result, exportMeta);
+                    toast.success("Markdown downloaded");
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#D95D39] hover:bg-[#C24E2C] text-white text-[11px] font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#E6E2DA] text-[11px] font-semibold text-[#57534E] hover:text-[#1C1917] cursor-pointer"
                 >
-                  <Download size={12} />
-                  <span>Export Literature Brief (PDF)</span>
+                  <FileText size={12} />
+                  <span>Export Markdown</span>
                 </button>
               )}
+            </>
+          )}
+        </div>
+      </header>
 
-              <button
-                type="button"
-                onClick={() => {
-                  exportStudioMarkdown(result, exportMeta);
-                  toast.success("Markdown downloaded");
-                }}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white hover:bg-[#F5F2EB] border border-[#E6E2DA] text-[11px] font-semibold text-[#57534E] hover:text-[#1C1917] cursor-pointer"
-              >
-                <FileText size={12} />
-                <span>Markdown (.md)</span>
-              </button>
+      {/* SAVED HISTORY COLLAPSIBLE DRAWER */}
+      {isHistoryDrawerOpen && (
+        <section className="shrink-0 border-b border-[#E6E2DA] bg-[#F5F3EE] px-4 sm:px-5 py-3 space-y-2.5 z-10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#57534E] mr-1">
+                Saved History
+              </span>
+              {LIBRARY_FILTERS[persona].map((flt) => {
+                const count =
+                  flt.id === "all"
+                    ? roleHistory.length
+                    : roleHistory.filter((h) => h.mode === flt.id).length;
+                const isActive = libraryFilter === flt.id;
+                return (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => setLibraryFilter(flt.id)}
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-white text-[#D95D39] border-[#D95D39]/40 shadow-2xs"
+                        : "bg-transparent text-[#57534E] border-transparent hover:bg-white/60"
+                    }`}
+                  >
+                    {flt.label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsHistoryDrawerOpen(false)}
+              className="text-[11px] font-semibold text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <p className="text-xs text-[#8C857B] py-2">
+              No saved generations yet for this role.
+            </p>
+          ) : (
+            <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+              {filteredHistory.map((item) => {
+                const badge = MODE_BADGES[item.mode] || MODE_BADGES.exam_paper;
+                const BadgeIcon = badge.icon;
+                const isSelected =
+                  result?.id === item.id ||
+                  (item.artifactId && result?.artifactId === item.artifactId);
+                return (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => {
+                      handleSelectSavedArtifact(item);
+                      setIsHistoryDrawerOpen(false);
+                      setIsSetupExpanded(false);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleSelectSavedArtifact(item);
+                        setIsHistoryDrawerOpen(false);
+                        setIsSetupExpanded(false);
+                      }
+                    }}
+                    className={`group relative min-w-[220px] max-w-[260px] shrink-0 rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer text-left ${
+                      isSelected
+                        ? "bg-[#FFF8F5] border-[#D95D39] ring-1 ring-[#D95D39]/30"
+                        : "bg-white border-[#E6E2DA] hover:border-[#D95D39]/50"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-mono text-[9px] font-bold ${badge.cls}`}
+                      >
+                        <BadgeIcon size={10} />
+                        <span>{badge.label}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteSavedArtifact(e, item)}
+                        title="Delete saved artifact"
+                        aria-label="Delete saved artifact"
+                        className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-md text-[#8C857B] hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
+                      >
+                        <Trash2 size={11} />
+                      </button>
+                    </div>
+                    <p className="text-xs font-medium text-[#1C1917] line-clamp-1 mt-1.5">
+                      {item.title || activeModeObj.label}
+                    </p>
+                    <p className="font-mono text-[10px] text-[#8C857B] mt-1 truncate">
+                      {item.itemCount} items • {item.documentCount} PDFs •{" "}
+                      {formatRelativeTime(item.updatedAt)}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           )}
-        </header>
+        </section>
+      )}
 
-        {/* Categorized Saved Library Strip (Filtered Strictly by Active Role) */}
-        {roleHistory.length > 0 && (
-          <section className="shrink-0 border-b border-[#E6E2DA] bg-[#F5F3EE]/60 px-4 sm:px-6 py-2.5 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 flex-wrap">
+      {/* MAIN SCROLLABLE WORKBENCH */}
+      <main
+        className="flex-1 min-w-0 min-h-0 overflow-y-auto custom-scrollbar p-3.5 sm:p-5 space-y-4"
+        data-lenis-prevent
+      >
+        {/* 3-STEP GUIDED SETUP (Always visible when no result, toggleable when viewing output) */}
+        {(isSetupExpanded || !result) && (
+          <section className="max-w-5xl mx-auto bg-white border border-[#E6E2DA] rounded-2xl p-4 sm:p-5 shadow-[0_2px_10px_rgba(28,25,23,0.03)] space-y-4">
+            {/* STEP 1: Choose Source Material */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6E2DA]">
+              <div className="flex items-center gap-2 flex-wrap min-w-0">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#D95D39]/10 text-[#D95D39]">
+                  Step 1
+                </span>
+                <span className="text-xs font-semibold text-[#1C1917]">
+                  Source Material
+                </span>
+                <InfoTooltip
+                  side="bottom"
+                  text="Select one PDF for focused study or multiple PDFs to synthesize cross-document questions."
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap relative">
                 <button
                   type="button"
-                  onClick={() => setIsLibraryOpen((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+                  onClick={() => {
+                    setScopeMode("all");
+                    setIsDocPickerOpen(false);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    scopeMode === "all"
+                      ? "bg-[#D95D39] text-white border-[#D95D39]"
+                      : "bg-[#F5F2EB] text-[#57534E] border-[#E6E2DA] hover:text-[#1C1917]"
+                  }`}
                 >
-                  {isLibraryOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  <span>Saved Library ({roleHistory.length})</span>
+                  {scopeMode === "all" && <Check size={12} />}
+                  <span>All Vault PDFs ({readyDocuments.length})</span>
                 </button>
 
-                {isLibraryOpen && (
-                  <div className="flex items-center gap-1 flex-wrap">
-                    {LIBRARY_FILTERS[persona].map((flt) => {
-                      const count =
-                        flt.id === "all"
-                          ? roleHistory.length
-                          : roleHistory.filter((h) => h.mode === flt.id).length;
-                      const isActive = libraryFilter === flt.id;
-                      return (
-                        <button
-                          key={flt.id}
-                          type="button"
-                          onClick={() => setLibraryFilter(flt.id)}
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors cursor-pointer ${
-                            isActive
-                              ? "bg-white text-[#D95D39] border-[#D95D39]/40 shadow-2xs"
-                              : "bg-transparent text-[#57534E] border-transparent hover:bg-white/60"
-                          }`}
-                        >
-                          {flt.label} ({count})
-                        </button>
-                      );
-                    })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScopeMode("selected");
+                    setIsDocPickerOpen((prev) => !prev);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                    scopeMode === "selected"
+                      ? "bg-[#1C1917] text-white border-[#1C1917]"
+                      : "bg-white text-[#57534E] border-[#E6E2DA] hover:text-[#1C1917]"
+                  }`}
+                >
+                  <FileText size={12} />
+                  <span>
+                    {scopeMode === "selected"
+                      ? `${selectedDocIds.length} Selected`
+                      : "Pick PDFs"}
+                  </span>
+                  <ChevronDown size={12} />
+                </button>
+
+                {isDocPickerOpen && (
+                  <div className="absolute right-0 top-full mt-2 z-30 w-72 max-w-[85vw] max-h-56 overflow-y-auto custom-scrollbar rounded-xl bg-white border border-[#E6E2DA] shadow-xl p-2 space-y-1">
+                    {readyDocuments.length === 0 ? (
+                      <p className="text-xs text-[#8C857B] p-2">
+                        No ready PDFs in vault yet.
+                      </p>
+                    ) : (
+                      readyDocuments.map((doc) => {
+                        const docId = String(doc.id || doc._id);
+                        const checked = selectedDocIds.includes(docId);
+                        return (
+                          <label
+                            key={docId}
+                            className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-[#FAF9F6] cursor-pointer text-xs text-[#1C1917]"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setScopeMode("selected");
+                                setSelectedDocIds((prev) =>
+                                  prev.includes(docId)
+                                    ? prev.filter((id) => id !== docId)
+                                    : [...prev, docId]
+                                );
+                              }}
+                              className="accent-[#D95D39] shrink-0"
+                            />
+                            <span className="truncate flex-1">{doc.name}</span>
+                            <span className="font-mono text-[10px] text-[#8C857B] shrink-0">
+                              {doc.pages || 1}p
+                            </span>
+                          </label>
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </div>
             </div>
 
-            {isLibraryOpen && (
-              <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
-                {filteredHistory.map((item) => {
-                  const badge = MODE_BADGES[item.mode] || MODE_BADGES.exam_paper;
-                  const BadgeIcon = badge.icon;
-                  const isSelected =
-                    result?.id === item.id ||
-                    (item.artifactId && result?.artifactId === item.artifactId);
+            {/* STEP 2: Pick What to Generate (3 Clear Visual Cards per Role) */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#D95D39]/10 text-[#D95D39]">
+                  Step 2
+                </span>
+                <span className="text-xs font-semibold text-[#1C1917]">
+                  Pick What to Generate
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {ROLE_MODES[persona].map((card) => {
+                  const CardIcon = card.icon;
+                  const isActive = mode === card.id;
                   return (
                     <div
-                      key={item.id}
+                      key={card.id}
                       role="button"
                       tabIndex={0}
-                      onClick={() => handleSelectSavedArtifact(item)}
+                      onClick={() => setMode(card.id)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          handleSelectSavedArtifact(item);
+                          setMode(card.id);
                         }
                       }}
-                      className={`group relative min-w-[230px] max-w-[270px] shrink-0 rounded-xl border px-3.5 py-2.5 transition-all cursor-pointer text-left ${
-                        isSelected
-                          ? "bg-[#FFF8F5] border-[#D95D39] ring-1 ring-[#D95D39]/30"
-                          : "bg-white border-[#E6E2DA] hover:border-[#D95D39]/50"
+                      className={`group rounded-xl border p-3.5 text-left transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
+                        isActive
+                          ? "bg-[#FFF8F5] border-[#D95D39] ring-1 ring-[#D95D39]/30 shadow-2xs"
+                          : "bg-[#FAF9F6] hover:bg-white border-[#E6E2DA] hover:border-[#D95D39]/40"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-mono text-[9px] font-bold ${badge.cls}`}
-                        >
-                          <BadgeIcon size={10} />
-                          <span>{badge.label}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteSavedArtifact(e, item)}
-                          title="Delete saved artifact"
-                          aria-label="Delete saved artifact"
-                          className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-md text-[#8C857B] hover:text-rose-600 hover:bg-rose-50 transition-all cursor-pointer"
-                        >
-                          <Trash2 size={11} />
-                        </button>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border ${
+                              isActive
+                                ? "bg-[#D95D39] text-white border-[#D95D39]"
+                                : "bg-white text-[#57534E] border-[#E6E2DA]"
+                            }`}
+                          >
+                            <CardIcon size={14} />
+                          </div>
+                          <span className="text-xs font-bold text-[#1C1917] leading-tight">
+                            {card.label}
+                          </span>
+                        </div>
+                        <InfoTooltip side="top" text={card.example} />
                       </div>
-                      <p className="text-xs font-medium text-[#1C1917] line-clamp-1 mt-1.5">
-                        {item.title || activeModeObj.label}
-                      </p>
-                      <p className="font-mono text-[10px] text-[#8C857B] mt-1 truncate">
-                        {item.itemCount} items • {item.documentCount} PDFs •{" "}
-                        {formatRelativeTime(item.updatedAt)}
+                      <p className="text-[11px] text-[#57534E] leading-relaxed">
+                        {card.description}
                       </p>
                     </div>
                   );
                 })}
               </div>
-            )}
+            </div>
+
+            {/* STEP 3: Simple Length / Difficulty Bar + Primary Generate Button */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E6E2DA]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#D95D39]/10 text-[#D95D39]">
+                  Step 3
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[#57534E]">
+                    Length:
+                  </span>
+                  <div className="inline-flex p-0.5 rounded-lg bg-[#F5F2EB] border border-[#E6E2DA]">
+                    {[
+                      { label: "Quick (5)", count: 5, depth: "concise" },
+                      { label: "Standard (10)", count: 10, depth: "comprehensive" },
+                    ].map((opt) => {
+                      const active =
+                        persona === "researcher"
+                          ? researchDepth === opt.depth
+                          : Number(itemCount) === opt.count;
+                      return (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => {
+                            setItemCount(opt.count);
+                            setResearchDepth(opt.depth);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                            active
+                              ? "bg-white text-[#1C1917] shadow-2xs"
+                              : "text-[#57534E] hover:text-[#1C1917]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {showDifficultyControl && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#57534E]">
+                      Difficulty:
+                    </span>
+                    <div className="inline-flex p-0.5 rounded-lg bg-[#F5F2EB] border border-[#E6E2DA]">
+                      {[
+                        { label: "Easy", value: "Easy" },
+                        { label: "Balanced", value: "Medium" },
+                        { label: "Rigorous", value: "Hard" },
+                      ].map((lvl) => (
+                        <button
+                          key={lvl.value}
+                          type="button"
+                          onClick={() => setDifficulty(lvl.value)}
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                            difficulty === lvl.value
+                              ? "bg-white text-[#1C1917] shadow-2xs"
+                              : "text-[#57534E] hover:text-[#1C1917]"
+                          }`}
+                        >
+                          {lvl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={loading || effectiveDocIds.length === 0}
+                onClick={() => handleGenerate(false)}
+                className="w-full sm:w-auto bg-[#D95D39] hover:bg-[#C24E2C] text-white font-semibold rounded-xl py-2 px-5 text-xs flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-45 shadow-xs active:scale-[0.98]"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    <span>Analyzing chunks &amp; grounding citations…</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} />
+                    <span>Generate {activeModeObj.label}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </section>
         )}
 
-        {/* Paper-Sheet Scroll Area */}
-        <div
-          className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-6 sm:p-8"
-          data-lenis-prevent
-        >
-          <div className="max-w-4xl mx-auto bg-white border border-[#E6E2DA] rounded-2xl shadow-[0_2px_12px_rgba(28,25,23,0.04)] p-6 sm:p-8 min-h-[420px]">
-            {loading ? (
-              <div className="h-[360px] flex flex-col items-center justify-center gap-3 text-[#57534E]">
-                <Loader2 size={24} className="animate-spin text-[#D95D39]" />
-                <p className="font-mono text-xs">
-                  Composing {activeModeObj.label} from {scopeLabel}…
-                </p>
-              </div>
-            ) : error && !result ? (
-              <div className="h-[360px] flex flex-col items-center justify-center gap-2 text-center">
-                <AlertCircle size={22} className="text-[#D95D39]" />
-                <p className="text-xs font-semibold text-[#1C1917]">{error}</p>
-              </div>
-            ) : !result ? (
-              <div className="h-[360px] flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-2.5">
-                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#D95D39]">
-                  {persona} Workbench
+        {/* OUTPUT PAPER SHEET / BUILT-IN ONBOARDING EMPTY STATE */}
+        <div className="max-w-5xl mx-auto bg-white border border-[#E6E2DA] rounded-2xl shadow-[0_2px_12px_rgba(28,25,23,0.04)] p-4 sm:p-7">
+          {loading ? (
+            <div className="py-16 flex flex-col items-center justify-center gap-3 text-center text-[#57534E]">
+              <Loader2 size={26} className="animate-spin text-[#D95D39]" />
+              <p className="text-xs font-semibold text-[#1C1917]">
+                Analyzing chunks &amp; grounding citations…
+              </p>
+              <p className="font-mono text-[11px] text-[#8C857B]">
+                Composing {activeModeObj.label} from {scopeLabel}
+              </p>
+            </div>
+          ) : error && !result ? (
+            <div className="py-14 flex flex-col items-center justify-center gap-2 text-center">
+              <AlertCircle size={22} className="text-[#D95D39]" />
+              <p className="text-xs font-semibold text-[#1C1917]">{error}</p>
+            </div>
+          ) : !result ? (
+            <div className="py-6 sm:py-8 max-w-2xl mx-auto space-y-5">
+              <div className="text-center space-y-1.5">
+                <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#D95D39]">
+                  {activeRoleTab.label} Studio
                 </span>
-                <h2 className="text-lg font-semibold text-[#1C1917] tracking-tight">
-                  {persona === "student"
-                    ? "Active Recall & Concept Mastery"
-                    : persona === "teacher"
-                    ? "Grounded Assessment & Rubric Authoring"
-                    : "Cross-Paper Synthesis & Gap Analysis"}
+                <h2 className="text-base sm:text-lg font-bold text-[#1C1917] tracking-tight">
+                  How Study &amp; Exam Studio Works
                 </h2>
-                <p className="text-xs leading-relaxed text-[#57534E]">
-                  {persona === "student"
-                    ? "Configure your difficulty and item count on the left to generate flashcards, self-grading quizzes, or a concise study guide."
-                    : persona === "teacher"
-                    ? "Select question types and difficulty tier to author a printable exam paper alongside a page-cited answer key and grading rubric."
-                    : "Synthesize findings and surface methodology limitations or research gaps across your selected vault PDFs."}
+                <p className="text-xs text-[#57534E]">
+                  Turn your indexed PDFs into interactive study decks, graded exams, or literature briefs in three simple steps.
                 </p>
               </div>
-            ) : (
-              <div className="space-y-6">
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {[
+                  {
+                    step: "1. Pick PDFs",
+                    text: "Focus on a single document or combine your entire vault.",
+                  },
+                  {
+                    step: "2. Click a Studio Card",
+                    text: "Choose flashcards, quizzes, exams, or research briefs above.",
+                  },
+                  {
+                    step: "3. Study or Export",
+                    text: "Flip cards, grade quizzes, or export formatted PDF & Markdown.",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.step}
+                    className="rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] p-3.5 space-y-1"
+                  >
+                    <p className="text-xs font-bold text-[#1C1917]">{item.step}</p>
+                    <p className="text-[11px] text-[#57534E] leading-relaxed">
+                      {item.text}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-6">
                 {/* Active Context Editorial Header */}
                 <div className="pb-4 border-b border-[#E6E2DA] space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1812,7 +1955,6 @@ export default function StudyExamStudio({
               </div>
             )}
           </div>
-        </div>
       </main>
     </div>
   );
