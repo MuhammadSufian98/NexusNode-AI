@@ -125,10 +125,13 @@ export function CompanionProvider({
 
   const updateConfig = useCallback(
     (patch) => {
-      const next = { ...configRef.current, ...patch };
+      const prev = configRef.current;
+      const next = { ...prev, ...patch };
       if (next.skin) {
         next.aura = next.skin;
       }
+      const changed = Object.keys(next).some((k) => prev[k] !== next[k]);
+      if (!changed) return;
       configRef.current = next;
       setConfig(next);
       try {
@@ -146,7 +149,7 @@ export function CompanionProvider({
       setSpotlightTarget(detail.spotlightTarget || null);
     }
     window.dispatchEvent(new CustomEvent("companion:react", { detail }));
-  }, []);
+  }, [setSpotlightTarget]);
 
   const nudge = useCallback(
     ({ targetSelector, spotlightTarget: spot = null, text, mood = "curious", durationMs = 4800 } = {}) => {
@@ -156,12 +159,12 @@ export function CompanionProvider({
   );
 
   const clearSpotlight = useCallback(() => {
-    setSpotlightTarget(null);
-  }, []);
+    setSpotlightTarget((prev) => (prev === null ? prev : null));
+  }, [setSpotlightTarget]);
 
   const clearTourBubble = useCallback(() => {
-    setTourBubble(null);
-  }, []);
+    setTourBubble((prev) => (prev === null ? prev : null));
+  }, [setTourBubble]);
 
   const triggerDizzyAngrySequence = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -173,34 +176,87 @@ export function CompanionProvider({
     [updateConfig]
   );
 
+  const setPersonality = useCallback(
+    (personality) => updateConfig({ personality }),
+    [updateConfig]
+  );
+
+  const toggleIdleThoughts = useCallback(
+    () =>
+      updateConfig({
+        idleThoughtsEnabled: !configRef.current.idleThoughtsEnabled,
+      }),
+    [updateConfig]
+  );
+
+  const toggleHoverReactions = useCallback(
+    () =>
+      updateConfig({
+        hoverReactionsEnabled: !configRef.current.hoverReactionsEnabled,
+      }),
+    [updateConfig]
+  );
+
+  const setIsSleeping = useCallback(
+    (isSleeping) => updateConfig({ isSleeping: Boolean(isSleeping) }),
+    [updateConfig]
+  );
+
+  const setEnabled = useCallback(
+    (enabled) => updateConfig({ enabled: Boolean(enabled) }),
+    [updateConfig]
+  );
+
   const isTourLocked = Boolean(spotlightTarget?.active || tourBubble);
 
-  const value = {
-    name: defaultName,
-    config,
-    dialogueOverrides,
-    onStartTour,
-    spotlightTarget,
-    setSpotlightTarget,
-    clearSpotlight,
-    tourBubble,
-    setTourBubble,
-    clearTourBubble,
-    isTourLocked,
-    setPersonality: (personality) => updateConfig({ personality }),
-    setSkin: setAura,
-    setAura,
-    toggleIdleThoughts: () =>
-      updateConfig({ idleThoughtsEnabled: !config.idleThoughtsEnabled }),
-    toggleHoverReactions: () =>
-      updateConfig({ hoverReactionsEnabled: !config.hoverReactionsEnabled }),
-    setIsSleeping: (isSleeping) => updateConfig({ isSleeping: Boolean(isSleeping) }),
-    setEnabled: (enabled) => updateConfig({ enabled: Boolean(enabled) }),
-    react,
-    nudge,
-    triggerDizzyAngrySequence,
-    triggerShakeSequence: triggerDizzyAngrySequence,
-  };
+  const value = useMemo(
+    () => ({
+      name: defaultName,
+      config,
+      dialogueOverrides,
+      onStartTour,
+      spotlightTarget,
+      setSpotlightTarget,
+      clearSpotlight,
+      tourBubble,
+      setTourBubble,
+      clearTourBubble,
+      isTourLocked,
+      setPersonality,
+      setSkin: setAura,
+      setAura,
+      toggleIdleThoughts,
+      toggleHoverReactions,
+      setIsSleeping,
+      setEnabled,
+      react,
+      nudge,
+      triggerDizzyAngrySequence,
+      triggerShakeSequence: triggerDizzyAngrySequence,
+    }),
+    [
+      defaultName,
+      config,
+      dialogueOverrides,
+      onStartTour,
+      spotlightTarget,
+      setSpotlightTarget,
+      clearSpotlight,
+      tourBubble,
+      setTourBubble,
+      clearTourBubble,
+      isTourLocked,
+      setPersonality,
+      setAura,
+      toggleIdleThoughts,
+      toggleHoverReactions,
+      setIsSleeping,
+      setEnabled,
+      react,
+      nudge,
+      triggerDizzyAngrySequence,
+    ]
+  );
 
   return (
     <CompanionContext.Provider value={value}>

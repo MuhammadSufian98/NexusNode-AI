@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useEffect, useState, useMemo } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -270,6 +270,10 @@ export default function Dashboard() {
     router.push("/auth/login");
   };
 
+  const handleStartTour = useCallback(() => {
+    setIsTourOpen(true);
+  }, []);
+
   if (!authChecked) {
     return (
       <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
@@ -323,7 +327,7 @@ export default function Dashboard() {
     <CompanionProvider
       defaultName="Nexo"
       dialogueOverrides={NEXUS_COMPANION_LINES}
-      onStartTour={() => setIsTourOpen(true)}
+      onStartTour={handleStartTour}
     >
       <WorkspaceErrorBoundary>
       <div className="h-dvh w-full max-w-full bg-canvas p-2 sm:p-3 lg:p-4 gap-3 flex font-sans text-text-primary selection:bg-accent-soft overflow-hidden overflow-x-hidden relative">

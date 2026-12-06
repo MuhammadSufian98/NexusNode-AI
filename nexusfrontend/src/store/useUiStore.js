@@ -27,13 +27,21 @@ export const useUiStore = create((set, get) => ({
 
   // Global PDF Focus Mode (hides app sidebar & header across Dashboard)
   isPdfFocusMode: false,
-  setIsPdfFocusMode: (isPdfFocusMode) =>
-    set({ isPdfFocusMode: Boolean(isPdfFocusMode) }),
+  setIsPdfFocusMode: (isPdfFocusMode) => {
+    const next = Boolean(isPdfFocusMode);
+    if (get().isPdfFocusMode !== next) {
+      set({ isPdfFocusMode: next });
+    }
+  },
 
   // Guided Onboarding Tutorial Isolation Flag
   isTutorialActive: false,
-  setIsTutorialActive: (isTutorialActive) =>
-    set({ isTutorialActive: Boolean(isTutorialActive) }),
+  setIsTutorialActive: (isTutorialActive) => {
+    const next = Boolean(isTutorialActive);
+    if (get().isTutorialActive !== next) {
+      set({ isTutorialActive: next });
+    }
+  },
 
   // Persistent Atomic PDF Citation Preview State
   pdfPreview: {
@@ -58,10 +66,15 @@ export const useUiStore = create((set, get) => ({
     }),
 
   closeCitationPreview: () =>
-    set((state) => ({
-      isPdfFocusMode: false,
-      pdfPreview: { ...state.pdfPreview, isOpen: false },
-    })),
+    set((state) => {
+      if (!state.isPdfFocusMode && !state.pdfPreview.isOpen) return state;
+      return {
+        isPdfFocusMode: false,
+        pdfPreview: state.pdfPreview.isOpen
+          ? { ...state.pdfPreview, isOpen: false }
+          : state.pdfPreview,
+      };
+    }),
 
   // Live Claim & Citation Auditor Handoff State
   pendingAuditPayload: null,
@@ -82,7 +95,9 @@ export const useUiStore = create((set, get) => ({
       target = "chat";
     }
 
-    set({ activeTab: target, activeSection: target });
+    if (get().activeTab !== target || get().activeSection !== target) {
+      set({ activeTab: target, activeSection: target });
+    }
 
     if (typeof window !== "undefined") {
       try {
@@ -107,7 +122,7 @@ export const useUiStore = create((set, get) => ({
           : page && VALID_PAGES.includes(page)
           ? page
           : "chat";
-      if (get().activeTab !== target) {
+      if (get().activeTab !== target || get().activeSection !== target) {
         set({ activeTab: target, activeSection: target });
       }
     } catch {
