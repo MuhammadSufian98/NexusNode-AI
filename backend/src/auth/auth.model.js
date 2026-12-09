@@ -146,6 +146,44 @@ const userSchema = new mongoose.Schema(
         default: false,
       },
     },
+    byok: {
+      enabled: { type: Boolean, default: false },
+      provider: {
+        type: String,
+        enum: ["groq", "openai", "gemini", "claude", null],
+        default: null,
+      },
+      model: { type: String, default: null },
+      keyHint: { type: String, default: null },
+      encryptedKey: { type: String, select: false, default: null },
+      iv: { type: String, select: false, default: null },
+      authTag: { type: String, select: false, default: null },
+      stats: {
+        requests: { type: Number, default: 0 },
+        promptTokens: { type: Number, default: 0 },
+        completionTokens: { type: Number, default: 0 },
+        totalTokens: { type: Number, default: 0 },
+        lastUsedAt: { type: Date, default: null },
+      },
+      usageEvents: {
+        type: [
+          {
+            _id: false,
+            at: { type: Date, required: true },
+            tokens: { type: Number, default: 0 },
+            promptTokens: { type: Number, default: 0 },
+            completionTokens: { type: Number, default: 0 },
+          },
+        ],
+        default: [],
+      },
+      rateLimitSnapshot: {
+        remainingTokens: { type: Number, default: null },
+        limitTokens: { type: Number, default: null },
+        resetTokens: { type: String, default: null },
+        updatedAt: { type: Date, default: null },
+      },
+    },
     generalPreferences: {
       theme: {
         type: String,
@@ -218,6 +256,11 @@ userSchema.set("toJSON", {
       delete ret.customLlmConfig.openaiKey;
       delete ret.customLlmConfig.geminiKey;
     }
+    if (ret.byok && typeof ret.byok === "object") {
+      delete ret.byok.encryptedKey;
+      delete ret.byok.iv;
+      delete ret.byok.authTag;
+    }
     return ret;
   },
 });
@@ -226,6 +269,11 @@ userSchema.set("toObject", {
   transform: (_doc, ret) => {
     delete ret.pwd_hash;
     delete ret.__v;
+    if (ret.byok && typeof ret.byok === "object") {
+      delete ret.byok.encryptedKey;
+      delete ret.byok.iv;
+      delete ret.byok.authTag;
+    }
     return ret;
   },
 });

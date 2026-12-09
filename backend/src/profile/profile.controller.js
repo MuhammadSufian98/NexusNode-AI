@@ -9,6 +9,7 @@ import TempCode from "../auth/tempCode.model.js";
 import { logger } from "../utils/logger.js";
 import cloudinary from "../utils/cloudinary.js";
 import {
+  computeByokWindowStats,
   sanitizeUserForClient,
   findForbiddenAccountField,
 } from "../utils/sanitizeUser.js";
@@ -66,6 +67,7 @@ const publicUser = (user, stats = {}) => {
     features: clean.features || {},
     tokensUsedToday: Number(clean.tokensUsedToday || 0),
     webSearchesUsedToday: Number(clean.webSearchesUsedToday || 0),
+    byok: computeByokWindowStats(user?.byok),
     personalization: {
       role: p.role || "",
       customRole: p.customRole || "",
@@ -127,7 +129,7 @@ export const getProfile = async (req, res) => {
     const startedAt = Date.now();
     const [user, documentCount, chunkCount, conversationCount] = await Promise.all([
       User.findById(req.user._id).select(
-        "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
+        "_id email username full_name isVerified avatar avatarUrl clearance nodesCount bio roleTitle organization personalization ragPreferences plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage byok",
       ),
       Document.countDocuments({ userId: req.user._id }).catch(() => 0),
       DocumentChunk.countDocuments({ userId: req.user._id }).catch(() => 0),

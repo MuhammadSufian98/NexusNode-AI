@@ -12,6 +12,14 @@ import {
   decryptSecret,
   maskSecret,
 } from "../utils/cryptoVault.js";
+import { encryptApiKey, maskApiKey } from "../utils/keyVault.js";
+import {
+  VALID_BYOK_PROVIDERS,
+  getProviderModelsMap,
+  resolveProviderModel,
+  validateProviderApiKey,
+} from "../utils/byokRouter.js";
+import { computeByokWindowStats, formatByokSummary } from "../utils/sanitizeUser.js";
 import cloudinary from "../utils/cloudinary.js";
 import { getLocalEmbeddingsBatch } from "../utils/localEmbedding.js";
 import { logger } from "../utils/logger.js";
@@ -19,29 +27,46 @@ import { logger } from "../utils/logger.js";
 // GET /api/settings/config
 export const getSettingsConfig = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).select(
-      "customLlmConfig generalPreferences",
-    );
+    const user = await User.findById(req.user._id)
+      .select("byok customLlmConfig generalPreferences")
+      .lean();
 
-    const openAiConfigured = !!user?.customLlmConfig?.openaiKey;
-    const geminiConfigured = !!user?.customLlmConfig?.geminiKey;
+    const byokSummary = computeByokWindowStats(user?.byok);
+    const openAiConfigured =
+      (byokSummary.provider === "openai" && Boolean(byokSummary.keyHint)) ||
+      Boolean(user?.customLlmConfig?.openaiKey);
+    const geminiConfigured =
+      (byokSummary.provider === "gemini" && Boolean(byokSummary.keyHint)) ||
+      Boolean(user?.customLlmConfig?.geminiKey);
 
     return res.status(200).json({
       success: true,
+      byok: byokSummary,
+      providers: getProviderModelsMap(),
       data: {
-        provider: user?.customLlmConfig?.preferredProvider || "openai",
-        useCustomKeys: user?.customLlmConfig?.useCustomKeys || false,
+        provider: byokSummary.provider || user?.customLlmConfig?.preferredProvider || "groq",
+        model: byokSummary.model || null,
+        useCustomKeys: byokSummary.enabled || Boolean(user?.customLlmConfig?.useCustomKeys),
+        keyHint: byokSummary.keyHint || "",
+        byok: byokSummary,
+        providers: getProviderModelsMap(),
         openai: {
           configured: openAiConfigured,
-          maskedKey: openAiConfigured
-            ? maskSecret(decryptSecret(user.customLlmConfig.openaiKey))
-            : "",
+          maskedKey:
+            byokSummary.provider === "openai" && byokSummary.keyHint
+              ? byokSummary.keyHint
+              : user?.customLlmConfig?.openaiKey
+                ? maskSecret(decryptSecret(user.customLlmConfig.openaiKey))
+                : "",
         },
         gemini: {
           configured: geminiConfigured,
-          maskedKey: geminiConfigured
-            ? maskSecret(decryptSecret(user.customLlmConfig.geminiKey))
-            : "",
+          maskedKey:
+            byokSummary.provider === "gemini" && byokSummary.keyHint
+              ? byokSummary.keyHint
+              : user?.customLlmConfig?.geminiKey
+                ? maskSecret(decryptSecret(user.customLlmConfig.geminiKey))
+                : "",
         },
         general: user?.generalPreferences || {
           theme: "light",
@@ -55,51 +80,121 @@ export const getSettingsConfig = async (req, res) => {
   }
 };
 
+const neuralKeyBadRequest = (res, userId, reason, details = {}) => {
+  logger.warn("settings_update_neural_key_400", {
+    userId: String(userId || ""),
+    reason,
+    ...details,
+  });
+  console.warn(`[PUT /api/settings/neural-keys] 400 Bad Request: ${reason}`, details);
+  return res.status(400).json({ success: false, message: reason });
+};
+
 // PUT /api/settings/neural-keys
 export const updateNeuralKey = async (req, res) => {
   try {
-    const { provider, apiKey, useCustomKeys } = req.body || {};
+    const { provider, apiKey, model, useCustomKeys, enabled } = req.body || {};
     const userId = req.user._id;
 
-    if (!["openai", "gemini"].includes(provider)) {
-      return res
-        .status(400)
-        .json({ success: false, message: "Invalid provider specified." });
+    if (!VALID_BYOK_PROVIDERS.includes(provider)) {
+      return neuralKeyBadRequest(
+        res,
+        userId,
+        `Invalid provider '${provider}'. Must be one of: ${VALID_BYOK_PROVIDERS.join(", ")}.`,
+        { provider },
+      );
     }
 
-    if (useCustomKeys !== undefined && typeof useCustomKeys !== "boolean") {
-      return res
-        .status(400)
-        .json({ success: false, message: "useCustomKeys must be a boolean." });
+    const toggleValue = enabled !== undefined ? enabled : useCustomKeys;
+    if (toggleValue !== undefined && typeof toggleValue !== "boolean") {
+      return neuralKeyBadRequest(
+        res,
+        userId,
+        "useCustomKeys/enabled must be a boolean.",
+        { provider },
+      );
     }
 
     if (apiKey !== undefined && typeof apiKey !== "string") {
-      return res
-        .status(400)
-        .json({ success: false, message: "apiKey must be a string." });
+      return neuralKeyBadRequest(res, userId, "apiKey must be a string.", { provider });
     }
 
+    if (model !== undefined && model !== null && typeof model !== "string") {
+      return neuralKeyBadRequest(res, userId, "model must be a string.", { provider });
+    }
+
+    const nextEnabled = toggleValue !== undefined ? toggleValue : true;
+    const trimmedKey = typeof apiKey === "string" ? apiKey.trim() : "";
+    const resolvedModel = resolveProviderModel(provider, model);
+
     const updateFields = {
-      "customLlmConfig.preferredProvider": provider,
-      "customLlmConfig.useCustomKeys":
-        useCustomKeys !== undefined ? useCustomKeys : true,
+      "byok.enabled": nextEnabled,
+      "byok.provider": provider,
+      "byok.model": resolvedModel,
+      "customLlmConfig.useCustomKeys": nextEnabled,
     };
 
-    if (apiKey && apiKey.trim()) {
-      const encryptedKey = encryptSecret(apiKey.trim());
+    if (provider === "openai" || provider === "gemini") {
+      updateFields["customLlmConfig.preferredProvider"] = provider;
+    }
+
+    if (trimmedKey) {
+      const validation = await validateProviderApiKey(provider, trimmedKey, resolvedModel);
+      if (!validation.valid) {
+        return neuralKeyBadRequest(res, userId, validation.message, {
+          provider,
+          model: resolvedModel,
+        });
+      }
+
+      const { encryptedKey, iv, authTag } = encryptApiKey(trimmedKey);
+      const keyHint = maskApiKey(trimmedKey);
+
+      updateFields["byok.encryptedKey"] = encryptedKey;
+      updateFields["byok.iv"] = iv;
+      updateFields["byok.authTag"] = authTag;
+      updateFields["byok.keyHint"] = keyHint;
+
       if (provider === "openai") {
-        updateFields["customLlmConfig.openaiKey"] = encryptedKey;
-      } else {
-        updateFields["customLlmConfig.geminiKey"] = encryptedKey;
+        updateFields["customLlmConfig.openaiKey"] = encryptSecret(trimmedKey);
+      } else if (provider === "gemini") {
+        updateFields["customLlmConfig.geminiKey"] = encryptSecret(trimmedKey);
+      }
+    } else if (nextEnabled) {
+      const existingUser = await User.findById(userId)
+        .select("+byok.encryptedKey byok.provider customLlmConfig")
+        .lean();
+      const hasSavedByokKey = Boolean(existingUser?.byok?.encryptedKey);
+      const hasSavedLegacyKey =
+        (provider === "openai" && Boolean(existingUser?.customLlmConfig?.openaiKey)) ||
+        (provider === "gemini" && Boolean(existingUser?.customLlmConfig?.geminiKey));
+
+      if (!hasSavedByokKey && !hasSavedLegacyKey) {
+        return neuralKeyBadRequest(
+          res,
+          userId,
+          "API key is required to enable BYOK for this provider.",
+          { provider },
+        );
       }
     }
 
-    await User.findByIdAndUpdate(userId, { $set: updateFields }, { new: true });
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { $set: updateFields },
+      { new: true },
+    )
+      .select("byok")
+      .lean();
+
+    const byokSummary = computeByokWindowStats(updatedUser?.byok);
 
     return res.status(200).json({
       success: true,
-      message: `${provider === "openai" ? "OpenAI" : "Gemini"} key securely stored in vault.`,
-      maskedKey: apiKey && apiKey.trim() ? maskSecret(apiKey.trim()) : undefined,
+      message: `${provider.toUpperCase()} key verified and securely stored in vault.`,
+      maskedKey: byokSummary.keyHint || undefined,
+      byok: byokSummary,
+      providers: getProviderModelsMap(),
     });
   } catch (error) {
     logger.error("settings_update_neural_key_failed", { error: error.message });
@@ -228,5 +323,183 @@ export const purgeAllVaultData = async (req, res) => {
   } catch (error) {
     logger.error("settings_purge_all_failed", { error: error.message });
     return res.status(500).json({ success: false, message: "Failed to purge vault data." });
+  }
+};
+
+// GET /api/settings/byok
+export const getByokSettings = async (req, res) => {
+  try {
+    const user = await User.findById(req.user._id).select("byok").lean();
+    const summary = formatByokSummary(user?.byok);
+
+    return res.status(200).json({
+      success: true,
+      ...summary,
+      providers: getProviderModelsMap(),
+    });
+  } catch (error) {
+    logger.error("settings_get_byok_failed", { error: error.message });
+    return res.status(500).json({ success: false, message: "Failed to load BYOK settings." });
+  }
+};
+
+// POST /api/settings/byok
+export const saveByokSettings = async (req, res) => {
+  try {
+    const { provider, apiKey, model, enabled = true } = req.body || {};
+
+    if (!VALID_BYOK_PROVIDERS.includes(provider)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid provider. Must be one of: ${VALID_BYOK_PROVIDERS.join(", ")}.`,
+      });
+    }
+
+    if (typeof apiKey !== "string" || !apiKey.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid API key is required.",
+      });
+    }
+
+    const trimmedKey = apiKey.trim();
+    const resolvedModel = resolveProviderModel(provider, model);
+
+    const validation = await validateProviderApiKey(provider, trimmedKey, resolvedModel);
+    if (!validation.valid) {
+      return res.status(400).json({
+        success: false,
+        message: validation.message,
+      });
+    }
+
+    const { encryptedKey, iv, authTag } = encryptApiKey(trimmedKey);
+    const keyHint = maskApiKey(trimmedKey);
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          "byok.enabled": Boolean(enabled),
+          "byok.provider": provider,
+          "byok.model": resolvedModel,
+          "byok.keyHint": keyHint,
+          "byok.encryptedKey": encryptedKey,
+          "byok.iv": iv,
+          "byok.authTag": authTag,
+        },
+      },
+      { new: true },
+    )
+      .select("byok")
+      .lean();
+
+    const summary = formatByokSummary(updatedUser?.byok);
+    return res.status(200).json({
+      success: true,
+      message: "API key verified and encrypted in vault.",
+      ...summary,
+      providers: getProviderModelsMap(),
+    });
+  } catch (error) {
+    logger.error("settings_save_byok_failed", { error: error.message });
+    return res.status(500).json({ success: false, message: "Failed to save BYOK configuration." });
+  }
+};
+
+// PATCH /api/settings/byok
+export const updateByokSettings = async (req, res) => {
+  try {
+    const { enabled, model } = req.body || {};
+
+    const user = await User.findById(req.user._id)
+      .select("+byok.encryptedKey byok")
+      .lean();
+
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found." });
+    }
+
+    const hasSavedKey = Boolean(user?.byok?.encryptedKey && user?.byok?.provider);
+
+    if (enabled === true && !hasSavedKey) {
+      return res.status(400).json({
+        success: false,
+        message: "Cannot enable BYOK without a saved API key. Please add your key first.",
+      });
+    }
+
+    const updateFields = {};
+    if (typeof enabled === "boolean") {
+      updateFields["byok.enabled"] = enabled;
+    }
+    if (typeof model === "string" && model.trim()) {
+      updateFields["byok.model"] = model.trim();
+    }
+
+    if (Object.keys(updateFields).length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Provide enabled (boolean) or model (string) to update.",
+      });
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      { $set: updateFields },
+      { new: true },
+    )
+      .select("byok")
+      .lean();
+
+    const summary = formatByokSummary(updatedUser?.byok);
+    return res.status(200).json({
+      success: true,
+      ...summary,
+      providers: getProviderModelsMap(),
+    });
+  } catch (error) {
+    logger.error("settings_update_byok_failed", { error: error.message });
+    return res.status(500).json({ success: false, message: "Failed to update BYOK settings." });
+  }
+};
+
+// DELETE /api/settings/byok
+export const deleteByokSettings = async (req, res) => {
+  try {
+    const updatedUser = await User.findByIdAndUpdate(
+      req.user._id,
+      {
+        $set: {
+          "byok.enabled": false,
+          "byok.provider": null,
+          "byok.model": null,
+          "byok.keyHint": null,
+          "byok.encryptedKey": null,
+          "byok.iv": null,
+          "byok.authTag": null,
+          "byok.rateLimitSnapshot": {
+            remainingTokens: null,
+            limitTokens: null,
+            resetTokens: null,
+            updatedAt: null,
+          },
+        },
+      },
+      { new: true },
+    )
+      .select("byok")
+      .lean();
+
+    const summary = formatByokSummary(updatedUser?.byok);
+    return res.status(200).json({
+      success: true,
+      message: "BYOK key removed from vault.",
+      ...summary,
+      providers: getProviderModelsMap(),
+    });
+  } catch (error) {
+    logger.error("settings_delete_byok_failed", { error: error.message });
+    return res.status(500).json({ success: false, message: "Failed to delete BYOK key." });
   }
 };

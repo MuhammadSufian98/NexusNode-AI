@@ -16,6 +16,28 @@ export const useUiStore = create((set, get) => ({
   activeTab: initialPage,
   activeSection: initialPage,
   sidebarOpen: false,
+  settingsTab: "neural",
+  focusByok: false,
+  setSettingsTab: (settingsTab) => set({ settingsTab }),
+  clearFocusByok: () => set({ focusByok: false }),
+  openSettingsApiTab: () => {
+    set({
+      settingsTab: "neural",
+      focusByok: true,
+      activeTab: "settings",
+      activeSection: "settings",
+    });
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("page", "settings");
+        url.searchParams.set("tab", "api");
+        window.history.pushState(null, "", url.pathname + url.search);
+      } catch {
+        // ignore
+      }
+    }
+  },
 
   // Global Modals State
   modals: {
@@ -117,14 +139,24 @@ export const useUiStore = create((set, get) => ({
     try {
       const params = new URLSearchParams(window.location.search);
       const page = params.get("page") || params.get("tab");
+      const tab = params.get("tab");
       const target =
         page === "dashboard"
           ? "overview"
           : page && VALID_PAGES.includes(page)
           ? page
           : "chat";
+      const updates = {};
       if (get().activeTab !== target || get().activeSection !== target) {
-        set({ activeTab: target, activeSection: target });
+        updates.activeTab = target;
+        updates.activeSection = target;
+      }
+      if (target === "settings" && (tab === "api" || tab === "neural")) {
+        updates.settingsTab = "neural";
+        updates.focusByok = true;
+      }
+      if (Object.keys(updates).length > 0) {
+        set(updates);
       }
     } catch {
       // ignore

@@ -28,6 +28,16 @@ export async function saveNeuralKey(data, config = {}) {
 }
 
 /**
+ * Remove saved neural engine API key for a provider
+ * @param {string} provider
+ * @param {object} [config={}]
+ * @returns {Promise<any>}
+ */
+export async function deleteNeuralKey(provider, config = {}) {
+  return deleteRequest(`/api/settings/neural-keys/${provider}`, config);
+}
+
+/**
  * Clear chat history logs in the vault
  * @param {object} [config={}]
  * @returns {Promise<any>}
@@ -61,6 +71,7 @@ export const settingsApi = {
   getSettingsConfig,
   getConfig,
   saveNeuralKey,
+  deleteNeuralKey,
   clearChatLogs,
   reindexAssets,
   purgeVault,

@@ -7,6 +7,7 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import {
@@ -42,9 +43,13 @@ import {
   ExternalLink,
   Network,
   ShieldCheck,
+  Lock,
+  KeyRound,
+  Clock,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { useChatStore, useDocumentStore, useUiStore, useAuth } from "@/store";
+import { useChatStore, useDocumentStore, useUiStore, useAuth, useSettingsStore } from "@/store";
+import { formatCountdownToReset } from "@/lib/byokProviders";
 import { extractRawText } from "@/utils/textSanitizers";
 import {
   normalizeMathGlyphs,
@@ -1201,14 +1206,20 @@ export function ChatView() {
 
   const user = useAuth((state) => state.user);
   const quota = useAuth((state) => state.quota);
+  const useCustomKeys = useSettingsStore((state) => state.useCustomKeys);
+  const quotaExhaustedInfo = useChatStore((state) => state.quotaExhaustedInfo);
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const openSettingsApiTab = useUiStore((state) => state.openSettingsApiTab);
   const pdfPreview = useUiStore((state) => state.pdfPreview);
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const closeCitationPreview = useUiStore((state) => state.closeCitationPreview);
   const triggerClaimAudit = useUiStore((state) => state.triggerClaimAudit);
   const isTutorialActive = useUiStore((state) => state.isTutorialActive);
 
-  const isUnlimitedPlan = user?.planTier === "unlimited";
+  const isByokActive = Boolean(
+    useCustomKeys || user?.byok?.enabled || user?.customLlmConfig?.useCustomKeys
+  );
+  const isUnlimitedPlan = user?.planTier === "unlimited" || isByokActive;
   const allowWebFallback = user?.features?.allowWebFallback !== false;
   const isDemoUser =
     String(user?.email || "").trim().toLowerCase() === "demo@gmail.com";
@@ -1233,8 +1244,24 @@ export function ChatView() {
     : tokensLimit > 0
     ? Math.max(0, Math.min(100, Math.round((tokensRemaining / tokensLimit) * 100)))
     : 0;
-  const isLimitReached = !isUnlimitedPlan && tokensLimit > 0 && tokenPercent >= 100;
+  const isLimitReached =
+    !isByokActive &&
+    !isUnlimitedPlan &&
+    ((tokensLimit > 0 && tokensUsed >= tokensLimit) || Boolean(quotaExhaustedInfo));
   const isNearLimit = !isUnlimitedPlan && tokensLimit > 0 && tokenPercent >= 80 && tokenPercent < 100;
+
+  const quotaResetAt =
+    quotaExhaustedInfo?.resetAt || user?.quotaResetAt || quota?.resetAt || null;
+  const [countdownText, setCountdownText] = useState(() =>
+    formatCountdownToReset(quotaResetAt)
+  );
+
+  useEffect(() => {
+    if (!isLimitReached) return;
+    const tick = () => setCountdownText(formatCountdownToReset(quotaResetAt));
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [isLimitReached, quotaResetAt]);
 
   const {
     speakingMessageId,
@@ -1791,7 +1818,7 @@ export function ChatView() {
                 type="button"
                 onClick={() => {
                   setQuotaPopoverPinned(false);
-                  setActiveSection("settings");
+                  openSettingsApiTab();
                 }}
                 className="w-full mt-1 py-1 px-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-rose-500 font-semibold text-[11px] hover:bg-rose-500/15 transition-colors cursor-pointer text-left"
               >
@@ -1805,30 +1832,33 @@ export function ChatView() {
   };
 
   const renderGlowingComposer = (isHero = false) => (
-    <div className="p-[1.5px] rounded-[26px] ai-glow-border shadow-sm w-full">
-      <div className="rounded-[24.5px] bg-surface px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
-        <textarea
-          ref={textareaRef}
-          value={inputValue}
-          onChange={(e) => {
-            setInputValue(e.target.value);
-            e.target.style.height = "auto";
-            e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
-          }}
-          onKeyDown={handleKeyDown}
-          disabled={(!isWebMode && !selectedDocument) || isProcessing}
-          placeholder={
-            isWebMode
-              ? "Search the web with live citations..."
-              : activeScopeCount > 1
-              ? `Ask across ${activeScopeCount} PDFs...`
-              : selectedDocument
-              ? "Ask anything about this PDF..."
-              : "Select a document in the vault to begin..."
-          }
-          rows={isHero ? 2 : 1}
-          className="w-full bg-transparent px-1 py-1 text-sm text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-36 disabled:opacity-50 leading-relaxed font-normal"
-        />
+    <div className="relative w-full">
+      <div className="p-[1.5px] rounded-[26px] ai-glow-border shadow-sm w-full">
+        <div className="rounded-[24.5px] bg-surface px-3.5 pt-3 pb-2.5 flex flex-col gap-2">
+          <textarea
+            ref={textareaRef}
+            value={inputValue}
+            onChange={(e) => {
+              setInputValue(e.target.value);
+              e.target.style.height = "auto";
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            disabled={isLimitReached || (!isWebMode && !selectedDocument) || isProcessing}
+            placeholder={
+              isLimitReached
+                ? "Daily free tokens exhausted..."
+                : isWebMode
+                ? "Search the web with live citations..."
+                : activeScopeCount > 1
+                ? `Ask across ${activeScopeCount} PDFs...`
+                : selectedDocument
+                ? "Ask anything about this PDF..."
+                : "Select a document in the vault to begin..."
+            }
+            rows={isHero ? 2 : 1}
+            className="w-full bg-transparent px-1 py-1 text-sm text-text-primary placeholder:text-text-muted focus:outline-none resize-none max-h-36 disabled:opacity-40 leading-relaxed font-normal"
+          />
 
         <div className="flex items-center justify-between gap-2 pt-1">
           {/* Left: Attach PDF, Multi-PDF/Group Scope Selector, and Circular Quota Ring */}
@@ -1921,6 +1951,7 @@ export function ChatView() {
                 type="button"
                 onClick={handleSend}
                 disabled={
+                  isLimitReached ||
                   !inputValue.trim() ||
                   (!isWebMode &&
                     (!selectedDocument || selectedDocument.status !== "ready"))
@@ -1935,6 +1966,38 @@ export function ChatView() {
           </div>
         </div>
       </div>
+    </div>
+
+      {/* Red-tinted frosted-glass quota lock overlay when daily tokens exhausted */}
+      {isLimitReached && (
+        <div className="absolute inset-0 z-20 rounded-[26px] bg-red-950/75 border border-red-500/40 backdrop-blur-md px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-red-50 shadow-lg">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-red-500/25 border border-red-400/40 text-red-100 font-mono text-[10px] font-bold uppercase tracking-wider">
+                <Lock size={11} />
+                <span>Daily Free Tokens Exhausted</span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-mono text-xs font-semibold text-red-200 tabular-nums">
+                <Clock size={12} />
+                <span>Refills in {countdownText}</span>
+              </span>
+            </div>
+            <p className="text-[11.5px] text-red-100/90 leading-snug">
+              Connect your own Groq, OpenAI, Gemini, or Claude key to continue chatting immediately.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={openSettingsApiTab}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white text-red-950 hover:bg-red-50 text-xs font-bold shadow-sm active:scale-[0.98] transition-all cursor-pointer shrink-0"
+          >
+            <KeyRound size={13} />
+            <span>Use Your Own API Key</span>
+            <ArrowRight size={13} />
+          </button>
+        </div>
+      )}
     </div>
   );
 
@@ -2563,6 +2626,8 @@ export function ChatView() {
             width: isSplitPreviewActive ? `calc(${splitRatio}% - 5px)` : "100%",
           }}
           className={`rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden flex flex-col h-full min-h-0 min-w-0 relative ${
+            isSplitPreviewActive ? "shrink-0" : ""
+          } ${
             isDragging
               ? "transition-none"
               : "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -2973,99 +3038,147 @@ export function ChatView() {
         {/* ZONE D: INLINE PDF PREVIEW OR DOCUMENT STRUCTURE TREE     */}
         {/* ========================================================= */}
         {isPreviewOpen ? (
-          <aside
-            className={
-              isXlDesktop
-                ? "w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden"
-                : "fixed inset-0 z-[70] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col"
-            }
-          >
-            <div
-              className={
-                isXlDesktop
-                  ? "h-full w-full flex flex-col min-h-0"
-                  : "h-full w-full max-w-4xl mx-auto rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden flex flex-col min-h-0"
-              }
-            >
-              {!isXlDesktop && (
-                <div className="h-12 px-3.5 border-b border-border-subtle bg-surface-elevated/80 flex items-center justify-between shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleClosePreview}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary cursor-pointer active:scale-[0.98] transition-transform"
-                  >
-                    <ChevronLeft size={14} />
-                    <span>Back to Chat</span>
-                  </button>
-                  <span className="text-xs font-mono text-text-muted truncate max-w-[55%]">
-                    {(activeCitation || fallbackCitation)?.fileName || "PDF Citation Preview"}
-                  </span>
+          isXlDesktop ? (
+            <aside className="flex-1 min-w-0 w-full h-full min-h-0 flex flex-col rounded-2xl border border-border-subtle bg-surface shadow-xs overflow-hidden">
+              <div className="h-full w-full flex flex-col min-h-0">
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  <InlinePdfPreviewPane
+                    citation={activeCitation || fallbackCitation}
+                    allCitations={activeCitationList}
+                    onSelectCitation={handleSelectCitation}
+                    onClose={handleClosePreview}
+                  />
                 </div>
-              )}
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <InlinePdfPreviewPane
-                  citation={activeCitation || fallbackCitation}
-                  allCitations={activeCitationList}
-                  onSelectCitation={handleSelectCitation}
-                  onClose={handleClosePreview}
-                />
               </div>
-            </div>
-          </aside>
+            </aside>
+          ) : (
+            typeof document !== "undefined" &&
+            createPortal(
+              <aside className="fixed inset-0 z-[100] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col">
+                <div className="h-full w-full max-w-4xl mx-auto rounded-2xl border border-border-subtle bg-surface shadow-2xl overflow-hidden flex flex-col min-h-0">
+                  <div className="h-12 px-3.5 border-b border-border-subtle bg-surface-elevated/80 flex items-center justify-between shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleClosePreview}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface hover:bg-surface-elevated border border-border-subtle text-xs font-semibold text-text-primary cursor-pointer active:scale-[0.98] transition-transform"
+                    >
+                      <ChevronLeft size={14} />
+                      <span>Back to Chat</span>
+                    </button>
+                    <span className="text-xs font-mono text-text-muted truncate max-w-[55%]">
+                      {(activeCitation || fallbackCitation)?.fileName || "PDF Citation Preview"}
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                    <InlinePdfPreviewPane
+                      citation={activeCitation || fallbackCitation}
+                      allCitations={activeCitationList}
+                      onSelectCitation={handleSelectCitation}
+                      onClose={handleClosePreview}
+                    />
+                  </div>
+                </div>
+              </aside>,
+              document.body
+            )
+          )
         ) : isTreeOpen && selectedDocument ? (
-          <aside
-            className={
-              isXlDesktop
-                ? "w-[48%] h-full min-h-0 min-w-0 flex flex-col shrink-0 rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden"
-                : "fixed inset-0 z-[70] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col"
-            }
-          >
-            <div
-              className={
-                isXlDesktop
-                  ? "h-full w-full flex flex-col min-h-0"
-                  : "h-full max-h-[92dvh] my-auto w-full max-w-4xl mx-auto rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
-              }
-            >
-              {!isXlDesktop && (
-                <div className="h-12 px-3.5 border-b border-[#E6E2DA] bg-[#F5F2EB] flex items-center justify-between shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsTreeOpen(false)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-semibold text-[#1C1917] cursor-pointer active:scale-[0.98] transition-transform"
-                  >
-                    <ChevronLeft size={14} />
-                    <span>Back to Chat</span>
-                  </button>
-                  <span className="text-xs font-mono text-[#57534E] truncate max-w-[55%]">
-                    Structure Tree
-                  </span>
+          isXlDesktop ? (
+            <aside className="flex-1 min-w-0 w-full h-full min-h-0 flex flex-col rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-xs overflow-hidden">
+              <div className="h-full w-full flex flex-col min-h-0">
+                <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+                  <DocumentKnowledgeTree
+                    documentId={selectedDocument?.id || selectedDocument?._id}
+                    documentMeta={selectedDocument}
+                    onAskAi={(query) => {
+                      if (!query) return;
+                      setIsTreeOpen(false);
+                      handleSendPrompt(query);
+                    }}
+                    onJumpToPage={(pageNumber, nodeData) => {
+                      const highlightSnippet =
+                        nodeData?.highlightQuery ||
+                        nodeData?.summary ||
+                        nodeData?.title ||
+                        "";
+                      setIsTreeOpen(false);
+                      handleSelectCitation({
+                        documentId: selectedDocument?.id || selectedDocument?._id,
+                        fileName: selectedDocument?.name,
+                        pageNumber: pageNumber || 1,
+                        pageCount:
+                          selectedDocument?.pages || selectedDocument?.totalPageCount,
+                        ...(highlightSnippet
+                          ? {
+                              text: highlightSnippet,
+                              snippet: highlightSnippet,
+                              highlightText: highlightSnippet,
+                            }
+                          : {}),
+                      });
+                    }}
+                    onClose={() => setIsTreeOpen(false)}
+                  />
                 </div>
-              )}
-              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
-                <DocumentKnowledgeTree
-                  documentId={selectedDocument?.id || selectedDocument?._id}
-                  documentMeta={selectedDocument}
-                  onAskAi={(query) => {
-                    if (!query) return;
-                    setIsTreeOpen(false);
-                    handleSendPrompt(query);
-                  }}
-                  onJumpToPage={(pageNumber) => {
-                    setIsTreeOpen(false);
-                    handleSelectCitation({
-                      documentId: selectedDocument?.id || selectedDocument?._id,
-                      fileName: selectedDocument?.name,
-                      pageNumber: pageNumber || 1,
-                      pageCount:
-                        selectedDocument?.pages || selectedDocument?.totalPageCount,
-                    });
-                  }}
-                  onClose={() => setIsTreeOpen(false)}
-                />
               </div>
-            </div>
-          </aside>
+            </aside>
+          ) : (
+            typeof document !== "undefined" &&
+            createPortal(
+              <aside className="fixed inset-0 z-[100] p-2 sm:p-4 bg-[#1C1917]/45 backdrop-blur-xs flex flex-col">
+                <div className="h-full max-h-[92dvh] my-auto w-full max-w-4xl mx-auto rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0">
+                  <div className="h-12 px-3.5 border-b border-[#E6E2DA] bg-[#F5F2EB] flex items-center justify-between shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setIsTreeOpen(false)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#FAF9F6] border border-[#E6E2DA] text-xs font-semibold text-[#1C1917] cursor-pointer active:scale-[0.98] transition-transform"
+                    >
+                      <ChevronLeft size={14} />
+                      <span>Back to Chat</span>
+                    </button>
+                    <span className="text-xs font-mono text-[#57534E] truncate max-w-[55%]">
+                      Structure Tree
+                    </span>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+                    <DocumentKnowledgeTree
+                      documentId={selectedDocument?.id || selectedDocument?._id}
+                      documentMeta={selectedDocument}
+                      onAskAi={(query) => {
+                        if (!query) return;
+                        setIsTreeOpen(false);
+                        handleSendPrompt(query);
+                      }}
+                      onJumpToPage={(pageNumber, nodeData) => {
+                        const highlightSnippet =
+                          nodeData?.highlightQuery ||
+                          nodeData?.summary ||
+                          nodeData?.title ||
+                          "";
+                        setIsTreeOpen(false);
+                        handleSelectCitation({
+                          documentId: selectedDocument?.id || selectedDocument?._id,
+                          fileName: selectedDocument?.name,
+                          pageNumber: pageNumber || 1,
+                          pageCount:
+                            selectedDocument?.pages || selectedDocument?.totalPageCount,
+                          ...(highlightSnippet
+                            ? {
+                                text: highlightSnippet,
+                                snippet: highlightSnippet,
+                                highlightText: highlightSnippet,
+                              }
+                            : {}),
+                        });
+                      }}
+                      onClose={() => setIsTreeOpen(false)}
+                    />
+                  </div>
+                </div>
+              </aside>,
+              document.body
+            )
+          )
         ) : null}
       </div>
 

@@ -1118,8 +1118,9 @@ export const deleteDocument = async (req, res) => {
 
 // Bounded in-memory LRU cache for recent PDF buffers to prevent V8 heap OOM
 const bufferCache = new Map(); // key: docId, value: { buffer, timestamp }
-const CACHE_TTL = 1000 * 60 * 10; // 10 minutes
-const MAX_CACHE_ENTRIES = 20;
+const CACHE_TTL = 1000 * 60 * 30; // 30 minutes
+const MAX_CACHE_ENTRIES = 15;
+const MAX_CACHE_FILE_BYTES = 25 * 1024 * 1024; // 25MB max per cached PDF
 
 const getCachedPdfBuffer = (cacheKey) => {
   const cached = bufferCache.get(cacheKey);
@@ -1135,6 +1136,9 @@ const getCachedPdfBuffer = (cacheKey) => {
 };
 
 const setCachedPdfBuffer = (cacheKey, buffer) => {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_CACHE_FILE_BYTES) {
+    return;
+  }
   if (bufferCache.has(cacheKey)) {
     bufferCache.delete(cacheKey);
   } else if (bufferCache.size >= MAX_CACHE_ENTRIES) {
@@ -1144,6 +1148,32 @@ const setCachedPdfBuffer = (cacheKey, buffer) => {
     }
   }
   bufferCache.set(cacheKey, { buffer, timestamp: Date.now() });
+};
+
+const attachStreamCacheTee = (readableStream, expectedSize) => {
+  if (expectedSize && expectedSize > MAX_CACHE_FILE_BYTES) {
+    return null;
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  let exceeded = false;
+
+  readableStream.on("data", (chunk) => {
+    if (exceeded) return;
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    if (totalBytes + buf.length > MAX_CACHE_FILE_BYTES) {
+      exceeded = true;
+      chunks.length = 0;
+      return;
+    }
+    chunks.push(buf);
+    totalBytes += buf.length;
+  });
+
+  return () => {
+    if (exceeded || totalBytes === 0) return null;
+    return Buffer.concat(chunks, totalBytes);
+  };
 };
 
 const HEADER_TIMEOUT_MS = 15000;
@@ -1392,8 +1422,13 @@ export const streamDocumentPdf = async (req, res) => {
       }
 
       const fileStream = createReadStream(filePath, streamOpts);
+      const finalizeTee = !rangeHeader ? attachStreamCacheTee(fileStream, totalSize) : null;
       try {
         await pipeline(fileStream, res);
+        const cachedBuf = finalizeTee?.();
+        if (cachedBuf) {
+          setCachedPdfBuffer(cacheKey, cachedBuf);
+        }
       } catch (streamErr) {
         if (!isClientAbortError(streamErr)) {
           throw streamErr;
@@ -1478,8 +1513,17 @@ export const streamDocumentPdf = async (req, res) => {
     res.status(upstreamRes.status);
 
     const nodeStream = Readable.fromWeb(upstreamRes.body);
+    const parsedLength = upstreamContentLength ? Number.parseInt(upstreamContentLength, 10) : 0;
+    const finalizeTee =
+      upstreamRes.status === 200 && !rangeHeader
+        ? attachStreamCacheTee(nodeStream, Number.isFinite(parsedLength) ? parsedLength : 0)
+        : null;
     try {
       await pipeline(nodeStream, res);
+      const cachedBuf = finalizeTee?.();
+      if (cachedBuf) {
+        setCachedPdfBuffer(cacheKey, cachedBuf);
+      }
     } catch (streamErr) {
       if (!isClientAbortError(streamErr)) {
         throw streamErr;

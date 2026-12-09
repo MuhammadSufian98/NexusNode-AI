@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import User, { getUserQuotaStatus } from "../auth/auth.model.js";
+import { resolveUserByokCredentials, recordByokUsage } from "../utils/byokRouter.js";
 import { auditClaims as runClaimAudit } from "../rag/claimAuditorService.js";
 import { buildDocumentTree } from "../rag/documentTreeBuilder.js";
 import Document from "../rag/documents.model.js";
@@ -91,24 +92,31 @@ export const auditDocumentClaims = async (req, res, next) => {
 
     // Enforce daily AI token quota
     const userRecord = await User.findById(userId).select(
-      "customLlmConfig plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
+      "byok customLlmConfig plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
     );
 
+    const byokCreds = await resolveUserByokCredentials(userId);
     const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
     const provider = userRecord?.customLlmConfig?.preferredProvider;
-    const hasCustomKey = Boolean(
+    const hasLegacyCustomKey = Boolean(
       useCustomKeys &&
         ((provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
           (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)),
     );
+    const hasCustomKey = Boolean(byokCreds) || hasLegacyCustomKey;
 
     const quota = await getUserQuotaStatus(userRecord);
     if (!hasCustomKey && userRecord?.planTier !== "unlimited") {
       const dailyLimit = Number(userRecord?.limits?.dailyTokenLimit || 0);
       if (dailyLimit > 0 && quota.tokens.used >= dailyLimit) {
         return res.status(429).json({
-          error: "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
-          message: "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
+          error: "DAILY_TOKEN_LIMIT_REACHED",
+          message: "You have used all your daily platform tokens.",
+          quotaResetAt: quota?.tokens?.resetsAt
+            ? new Date(quota.tokens.resetsAt).toISOString()
+            : null,
+          tokensUsedToday: quota.tokens.used,
+          dailyLimit,
           quota,
         });
       }
@@ -122,7 +130,9 @@ export const auditDocumentClaims = async (req, res, next) => {
 
     // Record actual LLM token usage server-side (never client-controlled)
     const tokensUsed = Number(result?.tokensUsed || 0);
-    if (!hasCustomKey && tokensUsed > 0) {
+    if (byokCreds && tokensUsed > 0) {
+      await recordByokUsage(userId, { totalTokens: tokensUsed });
+    } else if (!hasCustomKey && !userRecord?.byok?.enabled && tokensUsed > 0) {
       await User.updateOne(
         { _id: userId },
         {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -38,7 +39,6 @@ import {
   SettingsView,
   ProfileView,
 } from "@/components/dashboard";
-import ThemeToggle from "@/components/ThemeToggle";
 import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 import { MobileRadialMenu } from "@/components/dashboard/MobileRadialMenu";
 import {
@@ -437,9 +437,6 @@ export default function Dashboard() {
               <span className="hidden sm:inline">Upload PDF</span>
             </button>
 
-            {/* Theme & Color Preset Switcher */}
-            <ThemeToggle compact />
-
             {/* User Profile Pill */}
             <div className="relative" ref={menuRef}>
               <button
@@ -632,16 +629,21 @@ export default function Dashboard() {
       </main>
 
       {/* PDF CITATION PREVIEW MODAL FOR CLAIM AUDITOR / NON-CHAT VIEWS */}
-      {activeSection !== "chat" && pdfPreview?.isOpen && pdfPreview?.activeCitation && (
-        <div className="fixed inset-0 z-[75] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center">
-          <div className="w-full max-w-4xl h-[90dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0">
-            <InlinePdfPreviewPane
-              citation={pdfPreview.activeCitation}
-              onClose={closeCitationPreview}
-            />
-          </div>
-        </div>
-      )}
+      {activeSection !== "chat" &&
+        pdfPreview?.isOpen &&
+        pdfPreview?.activeCitation &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center">
+            <div className="w-full max-w-4xl h-[90dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0">
+              <InlinePdfPreviewPane
+                citation={pdfPreview.activeCitation}
+                onClose={closeCitationPreview}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ========================================================= */}
       {/* CORNER UPLOADING STATUS CARD                              */}

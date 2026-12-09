@@ -5,6 +5,8 @@ import { toast } from "react-hot-toast";
 import { chatApi } from "@/services/chatApi";
 import { useDocumentStore } from "./useDocumentStore";
 import { useAuth } from "./authStore";
+import { useOverviewStore } from "./useOverviewStore";
+import { useSettingsStore } from "./useSettingsStore";
 import { triggerNexoReaction } from "@/lib/nexoEvents";
 import {
   formatMessage,
@@ -79,6 +81,8 @@ export const useChatStore = create((set, get) => ({
   isStreaming: false,
   streamingMessageId: null,
   abortController: null,
+  quotaExhaustedInfo: null,
+  clearQuotaExhausted: () => set({ quotaExhaustedInfo: null }),
 
   // Direct Setters
   setMessages: (messages) => set({ messages }),
@@ -359,6 +363,24 @@ export const useChatStore = create((set, get) => ({
           if (donePayload?.quota) {
             useAuth.getState().updateQuota(donePayload.quota);
           }
+          if (donePayload?.byok) {
+            useAuth.getState().updateByok?.(donePayload.byok);
+            useOverviewStore.getState().updateOverviewByok?.(donePayload.byok);
+            useSettingsStore.setState((s) => ({
+              byokStats: {
+                ...s.byokStats,
+                requestsCount: Number(donePayload.byok.totalRequests ?? donePayload.byok.requestsCount ?? s.byokStats?.requestsCount ?? 0),
+                tokensUsed: Number(donePayload.byok.totalTokens ?? donePayload.byok.tokensUsed ?? s.byokStats?.tokensUsed ?? 0),
+                usage5h: Number(donePayload.byok.tokens5h ?? donePayload.byok.usage5h ?? s.byokStats?.usage5h ?? 0),
+                usage24h: Number(donePayload.byok.tokens24h ?? donePayload.byok.usage24h ?? s.byokStats?.usage24h ?? 0),
+                usage7d: Number(donePayload.byok.tokens7d ?? donePayload.byok.usage7d ?? s.byokStats?.usage7d ?? 0),
+                rateLimit: donePayload.byok.rateLimit !== undefined ? donePayload.byok.rateLimit : s.byokStats?.rateLimit ?? null,
+              },
+            }));
+          }
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("nexus:overview-refresh"));
+          }
           if (donePayload?.title || donePayload?.conversationTitle) {
             receivedServerTitle = true;
             get().renameConversationLocal(
@@ -389,6 +411,24 @@ export const useChatStore = create((set, get) => ({
           accumulatedContent = fullText || accumulatedContent;
           if (metaPayload?.quota) {
             useAuth.getState().updateQuota(metaPayload.quota);
+          }
+          if (metaPayload?.byok) {
+            useAuth.getState().updateByok?.(metaPayload.byok);
+            useOverviewStore.getState().updateOverviewByok?.(metaPayload.byok);
+            useSettingsStore.setState((s) => ({
+              byokStats: {
+                ...s.byokStats,
+                requestsCount: Number(metaPayload.byok.totalRequests ?? metaPayload.byok.requestsCount ?? s.byokStats?.requestsCount ?? 0),
+                tokensUsed: Number(metaPayload.byok.totalTokens ?? metaPayload.byok.tokensUsed ?? s.byokStats?.tokensUsed ?? 0),
+                usage5h: Number(metaPayload.byok.tokens5h ?? metaPayload.byok.usage5h ?? s.byokStats?.usage5h ?? 0),
+                usage24h: Number(metaPayload.byok.tokens24h ?? metaPayload.byok.usage24h ?? s.byokStats?.usage24h ?? 0),
+                usage7d: Number(metaPayload.byok.tokens7d ?? metaPayload.byok.usage7d ?? s.byokStats?.usage7d ?? 0),
+                rateLimit: metaPayload.byok.rateLimit !== undefined ? metaPayload.byok.rateLimit : s.byokStats?.rateLimit ?? null,
+              },
+            }));
+          }
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event("nexus:overview-refresh"));
           }
           if (metaPayload?.title || metaPayload?.conversationTitle) {
             receivedServerTitle = true;
@@ -470,12 +510,31 @@ export const useChatStore = create((set, get) => ({
           streamingMessageId: null,
         }));
       } else {
+        const status = error?.response?.status;
+        const errCode = error?.response?.data?.code || error?.code;
+        const errMsg = error?.userFriendlyMessage || error?.message || "Request failed";
+        const isQuotaErr =
+          status === 429 ||
+          errCode === "DAILY_TOKEN_LIMIT_REACHED" ||
+          /DAILY_TOKEN_LIMIT_REACHED|daily.*token.*limit/i.test(errMsg);
+
         set((state) => ({
+          ...(isQuotaErr
+            ? {
+                quotaExhaustedInfo: {
+                  resetAt:
+                    error?.response?.data?.quotaResetAt ||
+                    error?.response?.data?.resetAt ||
+                    null,
+                  message: errMsg,
+                },
+              }
+            : {}),
           messages: state.messages.map((msg) =>
             msg.id === assistantMsgId
               ? {
                   ...msg,
-                  content: `Error: ${error.userFriendlyMessage || error.message || "Request failed"}`,
+                  content: `Error: ${errMsg}`,
                   isStreaming: false,
                   status: "done",
                 }

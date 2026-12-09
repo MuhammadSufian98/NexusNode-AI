@@ -3,13 +3,14 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 
-import User from "./auth.model.js";
+import User, { getUserQuotaStatus } from "./auth.model.js";
 import SystemConfig from "../models/SystemConfig.js";
 import TempCode from "./tempCode.model.js";
 import { logger } from "../utils/logger.js";
 import {
   sanitizeUserForClient,
   findForbiddenAccountField,
+  formatByokSummary,
 } from "../utils/sanitizeUser.js";
 
 const SIX_DIGIT_CODE_MIN = 100000;
@@ -115,6 +116,7 @@ const publicUser = (user) => {
       qualification: p.qualification || "",
       isComplete: Boolean(p.isComplete),
     },
+    byok: formatByokSummary(sanitized.byok),
   };
 };
 
@@ -607,7 +609,18 @@ export const getMe = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
-    return res.status(200).json({ user: publicUser(user) });
+    const quota = await getUserQuotaStatus(user);
+    const quotaResetAt = quota?.tokens?.resetsAt
+      ? new Date(quota.tokens.resetsAt).toISOString()
+      : null;
+
+    return res.status(200).json({
+      user: {
+        ...publicUser(user),
+        quotaResetAt,
+      },
+      quotaResetAt,
+    });
   } catch (error) {
     logger.error("auth_get_me_failed", { error: error.message });
     return res.status(500).json({ message: "Failed to load user profile" });

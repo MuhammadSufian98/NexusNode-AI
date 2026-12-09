@@ -13,23 +13,23 @@ const SECURITY_AND_BENCHMARK_PILLARS = [
   },
   {
     icon: Award,
-    metric: "92.4%",
+    metric: "86.4%",
     title: "Composite RAG Accuracy",
-    sub: "89.3% Faithfulness • 88.0% Citation Precision",
+    sub: "93.8% Faithfulness • 85.0% Recall • 83.3% Citation",
     tag: "EMPIRICAL EVAL",
   },
   {
     icon: Ban,
     metric: "100.0%",
     title: "Out-of-Scope Abstention",
-    sub: "6/6 zero-hallucination refusal on unanswerable queries",
+    sub: "6/6 adversarial traps refused • 0% hallucination",
     tag: "ZERO HALLUCINATION",
   },
   {
     icon: Gauge,
-    metric: "1.26s",
+    metric: "1.17s",
     title: "p50 Hybrid Retrieval",
-    sub: "Local ONNX + MongoDB Atlas Vector Search",
+    sub: "Local ONNX + Hybrid RRF (1,166.2 ms)",
     tag: "SUB-2S LATENCY",
   },
 ];

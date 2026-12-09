@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
 @import "katex/dist/katex.min.css";
 
 @property --border-angle {
@@ -101,56 +100,6 @@
   --glass-card: #FFFFFF;
   --glass-card-light: transparent;
   --glass-raised: #F3F3F1;
-}
-
-.dark {
-  color-scheme: dark;
-  --color-canvas: #131314;
-  --color-sidebar: #1A1A1C;
-  --color-surface: #1E1F22;
-  --color-surface-elevated: #28292D;
-  --color-border-subtle: #2E3035;
-  --color-text-primary: #F4F4F5;
-  --color-text-secondary: #A1A1AA;
-  --color-text-muted: #71717A;
-
-  --color-accent: #E07A57;
-  --color-accent-secondary: #F97316;
-  --color-accent-soft: rgba(224, 122, 87, 0.14);
-  --color-accent-fg: #FFFFFF;
-  --color-success: #10B981;
-
-  --canvas: #131314;
-  --sidebar: #1A1A1C;
-  --surface: #1E1F22;
-  --surface-elevated: #28292D;
-  --border-subtle: #2E3035;
-  --text-primary: #F4F4F5;
-  --text-secondary: #A1A1AA;
-  --text-muted: #71717A;
-  --user-bubble: #28292D;
-  --assistant-bubble: #1E1F22;
-  --citation-bg: rgba(224, 122, 87, 0.12);
-  --citation-border: rgba(224, 122, 87, 0.28);
-  --citation-accent: #E07A57;
-
-  --bg-primary: #131314;
-  --bg-secondary: #28292D;
-  --bg-surface: #1E1F22;
-  --border-primary: #2E3035;
-
-  --glass-bg: #1E1F22;
-  --glass-border: #2E3035;
-  --glass-highlight: transparent;
-  --glass-rim: #2E3035;
-  --glass-edge-light: transparent;
-  --glass-edge-shade: transparent;
-  --glass-gloss: transparent;
-  --glass-frame: #1E1F22;
-  --glass-rail: #1A1A1C;
-  --glass-card: #1E1F22;
-  --glass-card-light: transparent;
-  --glass-raised: #28292D;
 }
 
 /* Essential Lenis Core Styles */

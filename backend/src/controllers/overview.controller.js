@@ -4,6 +4,7 @@ import DocumentChunk from "../rag/documentChunks.model.js";
 import Conversation from "../models/conversation.model.js";
 import Message from "../models/message.model.js";
 import User, { getUserQuotaStatus } from "../auth/auth.model.js";
+import { computeByokWindowStats } from "../utils/sanitizeUser.js";
 
 const formatBytes = (bytes, decimals = 1) => {
   if (!bytes || bytes === 0) return "0 KB";
@@ -21,7 +22,7 @@ export const getOverviewStats = async (req, res) => {
     // 1. Fetch user, documents, total chunks, and conversations in parallel
     const [user, documents, totalPassages, conversations] = await Promise.all([
       User.findById(userId)
-        .select("plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage")
+        .select("plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage byok")
         .lean(),
       Document.find({ userId })
         .select(
@@ -158,6 +159,10 @@ export const getOverviewStats = async (req, res) => {
       features: user?.features || {},
       tokensUsedToday: quota?.tokensUsedToday ?? Number(user?.tokensUsedToday || 0),
       webSearchesUsedToday: quota?.webSearchesUsedToday ?? Number(user?.webSearchesUsedToday || 0),
+      quotaResetAt: quota?.tokens?.resetsAt
+        ? new Date(quota.tokens.resetsAt).toISOString()
+        : null,
+      byok: computeByokWindowStats(user?.byok),
     };
 
     return res.status(200).json({

@@ -8,7 +8,6 @@ import Image from "next/image";
 import Link from "next/link";
 import LoginForm from "@/components/auth/LoginForm";
 import SignupForm from "@/components/auth/SignupForm";
-import ThemeToggle from "@/components/ThemeToggle";
 import { CheckCircle2 } from "lucide-react";
 
 const AuthViewSync = ({ switchView }) => {
@@ -43,7 +42,7 @@ const AuthPage = () => {
         />
       </div>
 
-      {/* --- ADAPTIVE LOGO & THEME TOGGLE --- */}
+      {/* --- ADAPTIVE LOGO --- */}
       <div className="absolute top-4 left-4 lg:top-6 lg:left-6 z-50">
         <Link
           href="/"
@@ -63,10 +62,6 @@ const AuthPage = () => {
             NexusNode<span className="text-accent">AI</span>
           </span>
         </Link>
-      </div>
-
-      <div className="absolute top-4 right-4 lg:top-6 lg:right-6 z-50">
-        <ThemeToggle compact />
       </div>
 
       <AnimatePresence mode="wait">

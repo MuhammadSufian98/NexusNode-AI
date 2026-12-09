@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useEffect } from "react";
+import React, { useMemo, useRef, useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import {
   FileText,
@@ -22,9 +22,11 @@ import {
   useChatStore,
   useAuth,
   useOverviewStore,
+  useSettingsStore,
 } from "@/store";
 import { formatDate } from "@/utils/formatters";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import { formatCountdownToReset, getProviderMeta } from "@/lib/byokProviders";
 
 const containerVariants = {
   initial: { opacity: 0 },
@@ -49,6 +51,11 @@ const EMPTY_ARRAY = [];
 export function OverviewView() {
   const user = useAuth((state) => state.user);
   const quota = useAuth((state) => state.quota);
+  const useCustomKeys = useSettingsStore((state) => state.useCustomKeys);
+  const selectedProvider = useSettingsStore((state) => state.selectedProvider);
+  const selectedModel = useSettingsStore((state) => state.selectedModel);
+  const savedConfig = useSettingsStore((state) => state.savedConfig);
+  const byokStats = useSettingsStore((state) => state.byokStats);
   const rawDocuments = useDocumentStore((state) => state.documents);
   const documents = rawDocuments || EMPTY_ARRAY;
   const selectDocument = useDocumentStore((state) => state.selectDocument);
@@ -56,6 +63,7 @@ export function OverviewView() {
   const handleFileUpload = useDocumentStore((state) => state.handleFileUpload);
 
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const openSettingsApiTab = useUiStore((state) => state.openSettingsApiTab);
 
   const rawConversations = useChatStore((state) => state.conversations);
   const conversations = rawConversations || EMPTY_ARRAY;
@@ -67,6 +75,13 @@ export function OverviewView() {
 
   useEffect(() => {
     fetchOverviewData();
+    const handleRefresh = () => {
+      fetchOverviewData();
+    };
+    window.addEventListener("nexus:overview-refresh", handleRefresh);
+    return () => {
+      window.removeEventListener("nexus:overview-refresh", handleRefresh);
+    };
   }, [fetchOverviewData]);
 
   // Compute live RAG workspace metrics from /api/overview & /api/rag/documents
@@ -120,13 +135,39 @@ export function OverviewView() {
     };
   }, [documents, conversations, overviewData]);
 
-  // Daily AI Token & Query Quota telemetry
+  // Daily AI Token & BYOK Engine telemetry
   const quotaTelemetry = useMemo(() => {
+    const liveByok = overviewData?.byok || user?.byok;
+    const isByokActive = Boolean(
+      useCustomKeys || liveByok?.enabled || user?.byok?.enabled || user?.customLlmConfig?.useCustomKeys
+    );
+    const activeProvider =
+      selectedProvider || liveByok?.provider || user?.customLlmConfig?.preferredProvider || "groq";
+    const providerMeta = getProviderMeta(activeProvider);
+    const activeModel =
+      selectedModel || liveByok?.model || user?.customLlmConfig?.model || providerMeta.models[0]?.id || "";
+    const maskedKey =
+      savedConfig?.[activeProvider]?.maskedKey || liveByok?.maskedKey || liveByok?.keyHint || "";
+    const byokRequests = Number(liveByok?.totalRequests ?? liveByok?.requestsCount ?? byokStats?.requestsCount ?? 0) || 0;
+    const byokTokens = Number(liveByok?.totalTokens ?? liveByok?.tokensUsed ?? byokStats?.tokensUsed ?? 0) || 0;
+    const usage5h = Number(
+      liveByok?.tokens5h ?? liveByok?.usage5h ?? byokStats?.usage5h ?? byokTokens ?? 0
+    ) || 0;
+    const usage24h = Number(
+      liveByok?.tokens24h ?? liveByok?.usage24h ?? byokStats?.usage24h ?? byokTokens ?? 0
+    ) || 0;
+    const usage7d = Number(
+      liveByok?.tokens7d ?? liveByok?.usage7d ?? byokStats?.usage7d ?? byokTokens ?? 0
+    ) || 0;
+    const rateLimitRemaining =
+      liveByok?.rateLimit?.remainingTokens ?? byokStats?.rateLimit?.remainingTokens ?? null;
+
     const planTier = user?.planTier || quota?.planTier || "free";
     const isUnlimited = planTier === "unlimited";
     const tokensUsed = Number(user?.tokensUsedToday ?? quota?.tokens?.used ?? 0) || 0;
     const tokensLimit =
       Number(user?.limits?.dailyTokenLimit ?? quota?.tokens?.limit ?? 0) || 0;
+    const tokensRemaining = Math.max(0, tokensLimit - tokensUsed);
     const queriesUsed = Number(user?.queriesUsedToday ?? conversations.length ?? 0) || 0;
     const percent = isUnlimited
       ? 0
@@ -135,14 +176,48 @@ export function OverviewView() {
       : Number(quota?.tokens?.percent ?? 0) || 0;
 
     return {
+      isByokActive,
+      providerName: providerMeta.name,
+      activeModel,
+      maskedKey,
+      byokRequests,
+      byokTokens,
+      usage5h,
+      usage24h,
+      usage7d,
+      rateLimitRemaining,
       planTier,
       isUnlimited,
       tokensUsed,
       tokensLimit,
+      tokensRemaining,
       queriesUsed,
       percent,
+      resetAt: user?.quotaResetAt || quota?.resetAt || null,
     };
-  }, [user, quota, conversations.length]);
+  }, [
+    user,
+    quota,
+    conversations.length,
+    useCustomKeys,
+    selectedProvider,
+    selectedModel,
+    savedConfig,
+    byokStats,
+    overviewData?.byok,
+  ]);
+
+  const [refillCountdown, setRefillCountdown] = useState(() =>
+    formatCountdownToReset(quotaTelemetry.resetAt)
+  );
+
+  useEffect(() => {
+    if (quotaTelemetry.isByokActive || quotaTelemetry.isUnlimited) return;
+    const timer = setInterval(() => {
+      setRefillCountdown(formatCountdownToReset(quotaTelemetry.resetAt));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [quotaTelemetry.isByokActive, quotaTelemetry.isUnlimited, quotaTelemetry.resetAt]);
 
   const fullName =
     user?.full_name ||
@@ -270,9 +345,9 @@ export function OverviewView() {
                 {stats.readyDocsCount === 1 ? "PDF Indexed" : "PDFs Indexed"}
               </span>
             </div>
-            <p className="font-mono text-[11px] font-medium text-emerald-500 flex items-center gap-1.5 pt-0.5">
-              <CheckCircle2 size={12} className="shrink-0" />
-              <span className="truncate">
+            <p className="font-mono text-[11px] font-medium text-emerald-500 flex items-start gap-1.5 pt-0.5 leading-snug break-words">
+              <CheckCircle2 size={12} className="shrink-0 mt-0.5" />
+              <span>
                 {stats.totalPassages.toLocaleString()} chunks (384-dim) •{" "}
                 {stats.totalPagesIndexed} pgs
               </span>
@@ -294,7 +369,7 @@ export function OverviewView() {
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="font-sans font-bold tabular-nums tracking-[-0.03em] text-2xl sm:text-[28px] leading-none text-text-primary">
                 {stats.retrievalLatency}
               </span>
@@ -303,7 +378,7 @@ export function OverviewView() {
                 <span>{groundingMode}</span>
               </span>
             </div>
-            <p className="text-[11.5px] text-text-muted truncate">
+            <p className="text-[11.5px] text-text-muted leading-snug break-words">
               Avg hybrid lookup •{" "}
               {stats.groundingScore > 0
                 ? `${stats.groundingScore}% faithfulness`
@@ -312,52 +387,129 @@ export function OverviewView() {
           </div>
         </motion.div>
 
-        {/* KPI 3: Daily AI Token & Query Quota */}
+        {/* KPI 3: Personal API Usage (when BYOK active) OR NexusNode Free Quota */}
         <motion.div
           variants={cardVariants}
           className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle flex flex-col justify-between gap-3 shadow-xs min-w-0"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 font-sans text-[11px] font-semibold uppercase tracking-[0.07em] text-text-muted">
               <Zap size={13} className="text-accent shrink-0" />
-              <span>Daily AI Quota</span>
+              <span>
+                {quotaTelemetry.isByokActive
+                  ? "Personal API Usage"
+                  : "NexusNode Free Quota"}
+              </span>
             </span>
-            <InfoTooltip text="Tokens and grounded queries consumed today against your daily plan allowance." />
+            {quotaTelemetry.isByokActive ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 font-mono text-[9.5px] font-bold uppercase shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>Personal API Key Active</span>
+              </span>
+            ) : (
+              <InfoTooltip text="Remaining daily platform tokens and automatic refill countdown." />
+            )}
           </div>
 
-          <div className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="font-sans font-bold tabular-nums tracking-[-0.02em] text-lg sm:text-xl leading-none text-text-primary truncate">
-                {quotaTelemetry.isUnlimited
-                  ? `${quotaTelemetry.tokensUsed.toLocaleString()} used`
-                  : `${quotaTelemetry.tokensUsed.toLocaleString()} / ${quotaTelemetry.tokensLimit.toLocaleString()}`}
-              </span>
-              <span className="font-mono text-[10.5px] font-semibold text-text-muted shrink-0">
-                {quotaTelemetry.isUnlimited ? "Unlimited" : `${quotaTelemetry.percent}%`}
-              </span>
-            </div>
+          {quotaTelemetry.isByokActive ? (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-text-primary leading-snug break-words">
+                {quotaTelemetry.providerName} •{" "}
+                <span className="font-mono text-accent">
+                  {quotaTelemetry.activeModel}
+                </span>
+                {quotaTelemetry.maskedKey && (
+                  <span className="font-mono text-[10.5px] text-text-muted font-normal">
+                    {" "}
+                    • {quotaTelemetry.maskedKey}
+                  </span>
+                )}
+              </p>
 
-            <div className="w-full h-1.5 rounded-full bg-surface-elevated overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  quotaTelemetry.percent >= 90
-                    ? "bg-rose-500"
-                    : quotaTelemetry.percent >= 75
-                    ? "bg-amber-500"
-                    : "bg-accent"
-                }`}
-                style={{
-                  width: quotaTelemetry.isUnlimited
-                    ? "100%"
-                    : `${Math.max(4, quotaTelemetry.percent)}%`,
-                }}
-              />
-            </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="p-1.5 rounded-lg bg-surface-elevated border border-border-subtle">
+                  <span className="block font-mono text-[9px] uppercase text-text-muted">
+                    5h Usage
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-text-primary tabular-nums">
+                    {quotaTelemetry.usage5h.toLocaleString()}
+                  </span>
+                </div>
+                <div className="p-1.5 rounded-lg bg-surface-elevated border border-border-subtle">
+                  <span className="block font-mono text-[9px] uppercase text-text-muted">
+                    24h Usage
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-text-primary tabular-nums">
+                    {quotaTelemetry.usage24h.toLocaleString()}
+                  </span>
+                </div>
+                <div className="p-1.5 rounded-lg bg-surface-elevated border border-border-subtle">
+                  <span className="block font-mono text-[9px] uppercase text-text-muted">
+                    7d Usage
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-text-primary tabular-nums">
+                    {quotaTelemetry.usage7d.toLocaleString()}
+                  </span>
+                </div>
+              </div>
 
-            <p className="text-[11px] text-text-muted font-mono truncate">
-              {quotaTelemetry.queriesUsed} active threads • Daily reset
-            </p>
-          </div>
+              {quotaTelemetry.rateLimitRemaining !== null && (
+                <p className="font-mono text-[10.5px] text-text-secondary leading-snug break-words">
+                  Provider rate limit remaining:{" "}
+                  {Number(quotaTelemetry.rateLimitRemaining).toLocaleString()} tokens
+                </p>
+              )}
+
+              <p className="text-[10.5px] text-emerald-500 font-medium leading-snug break-words">
+                NexusNode Free Quota: Paused (Your daily free tokens are preserved)
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="font-sans font-bold tabular-nums tracking-[-0.02em] text-lg sm:text-xl leading-none text-text-primary">
+                  {quotaTelemetry.isUnlimited
+                    ? `${quotaTelemetry.tokensUsed.toLocaleString()} used`
+                    : `${quotaTelemetry.tokensRemaining.toLocaleString()} left`}
+                </span>
+                <span className="font-mono text-[10.5px] font-semibold text-text-muted shrink-0">
+                  {quotaTelemetry.isUnlimited ? "Unlimited" : `${quotaTelemetry.percent}% used`}
+                </span>
+              </div>
+
+              <div className="w-full h-1.5 rounded-full bg-surface-elevated overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    quotaTelemetry.percent >= 90
+                      ? "bg-rose-500"
+                      : quotaTelemetry.percent >= 75
+                      ? "bg-amber-500"
+                      : "bg-accent"
+                  }`}
+                  style={{
+                    width: quotaTelemetry.isUnlimited
+                      ? "100%"
+                      : `${Math.max(4, quotaTelemetry.percent)}%`,
+                  }}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <p className="text-[11px] text-text-muted font-mono tabular-nums leading-snug">
+                  {quotaTelemetry.isUnlimited
+                    ? `${quotaTelemetry.queriesUsed} active threads`
+                    : `Refills in ${refillCountdown}`}
+                </p>
+                <button
+                  type="button"
+                  onClick={openSettingsApiTab}
+                  className="text-[11px] font-semibold text-accent hover:underline cursor-pointer"
+                >
+                  Switch to Personal API Key →
+                </button>
+              </div>
+            </div>
+          )}
         </motion.div>
 
         {/* KPI 4: Quick Action Launchpad */}

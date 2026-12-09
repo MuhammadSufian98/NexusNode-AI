@@ -43,61 +43,32 @@ export default function RootLayout({ children }) {
           dangerouslySetInnerHTML={{
             __html: `(function(){
               try {
-                var storedTheme = localStorage.getItem('nn_theme') || localStorage.getItem('nn_mode');
-                var storedPreset = localStorage.getItem('nn_preset') || 'claudeTerracotta';
-                if (storedPreset === 'glacierCobalt') storedPreset = 'slateIndigo';
-                if (storedPreset === 'titaniumMono') storedPreset = 'claudeTerracotta';
-                if (storedPreset === 'arcticEmerald') storedPreset = 'emeraldSage';
-                var mode = storedTheme || 'light';
+                localStorage.removeItem('nn_theme');
+                localStorage.removeItem('nn_mode');
+                localStorage.removeItem('nn_preset');
                 var root = document.documentElement;
-                if (mode === 'dark') {
-                  root.classList.add('dark');
-                  root.style.colorScheme = 'dark';
-                } else {
-                  root.classList.remove('dark');
-                  root.style.colorScheme = 'light';
-                }
-                var presets = {
-                  slateIndigo: {
-                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#60A5FA', accentSecondary: '#93C5FD', accentSoft: 'rgba(96,165,250,0.12)', accentFg: '#0F172A', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
-                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#2563EB', accentSecondary: '#1D4ED8', accentSoft: 'rgba(37,99,235,0.10)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
-                  },
-                  claudeTerracotta: {
-                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#E07A57', accentSecondary: '#F97316', accentSoft: 'rgba(224,122,87,0.14)', accentFg: '#FFFFFF', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
-                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#C96442', accentSecondary: '#B45309', accentSoft: 'rgba(201,100,66,0.12)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
-                  },
-                  emeraldSage: {
-                    dark: { canvas: '#131314', sidebar: '#1A1A1C', surface: '#1E1F22', surfaceElevated: '#28292D', accent: '#2DD4BF', accentSecondary: '#5EEAD4', accentSoft: 'rgba(45,212,191,0.12)', accentFg: '#0F172A', textPrimary: '#F4F4F5', textSecondary: '#A1A1AA', textMuted: '#71717A', borderSubtle: '#2E3035', success: '#10B981' },
-                    light: { canvas: '#F9F9F8', sidebar: '#F2F2F0', surface: '#FFFFFF', surfaceElevated: '#F3F3F1', accent: '#0D9488', accentSecondary: '#0F766E', accentSoft: 'rgba(13,148,136,0.10)', accentFg: '#FFFFFF', textPrimary: '#18181B', textSecondary: '#52525B', textMuted: '#8E8E93', borderSubtle: '#E5E5E2', success: '#10B981' }
-                  }
-                };
-                presets.glacierCobalt = presets.slateIndigo;
-                presets.titaniumMono = presets.claudeTerracotta;
-                presets.arcticEmerald = presets.emeraldSage;
-                var p = presets[storedPreset] || presets.claudeTerracotta;
-                var t = p[mode];
-                if (t) {
-                  root.style.setProperty('--color-canvas', t.canvas);
-                  root.style.setProperty('--color-sidebar', t.sidebar);
-                  root.style.setProperty('--color-surface', t.surface);
-                  root.style.setProperty('--color-surface-elevated', t.surfaceElevated);
-                  root.style.setProperty('--color-accent', t.accent);
-                  root.style.setProperty('--color-accent-secondary', t.accentSecondary);
-                  root.style.setProperty('--color-accent-soft', t.accentSoft);
-                  root.style.setProperty('--color-accent-fg', t.accentFg);
-                  root.style.setProperty('--color-text-primary', t.textPrimary);
-                  root.style.setProperty('--color-text-secondary', t.textSecondary);
-                  root.style.setProperty('--color-text-muted', t.textMuted);
-                  root.style.setProperty('--color-border-subtle', t.borderSubtle);
-                  root.style.setProperty('--color-success', t.success);
-                  root.style.setProperty('--canvas', t.canvas);
-                  root.style.setProperty('--surface', t.surface);
-                  root.style.setProperty('--surface-elevated', t.surfaceElevated);
-                  root.style.setProperty('--border-subtle', t.borderSubtle);
-                  root.style.setProperty('--text-primary', t.textPrimary);
-                  root.style.setProperty('--text-secondary', t.textSecondary);
-                  root.style.setProperty('--text-muted', t.textMuted);
-                }
+                root.classList.remove('dark');
+                root.style.colorScheme = 'light';
+                root.style.setProperty('--color-canvas', '#F9F9F8');
+                root.style.setProperty('--color-sidebar', '#F2F2F0');
+                root.style.setProperty('--color-surface', '#FFFFFF');
+                root.style.setProperty('--color-surface-elevated', '#F3F3F1');
+                root.style.setProperty('--color-accent', '#C96442');
+                root.style.setProperty('--color-accent-secondary', '#B45309');
+                root.style.setProperty('--color-accent-soft', 'rgba(201,100,66,0.12)');
+                root.style.setProperty('--color-accent-fg', '#FFFFFF');
+                root.style.setProperty('--color-text-primary', '#18181B');
+                root.style.setProperty('--color-text-secondary', '#52525B');
+                root.style.setProperty('--color-text-muted', '#8E8E93');
+                root.style.setProperty('--color-border-subtle', '#E5E5E2');
+                root.style.setProperty('--color-success', '#10B981');
+                root.style.setProperty('--canvas', '#F9F9F8');
+                root.style.setProperty('--surface', '#FFFFFF');
+                root.style.setProperty('--surface-elevated', '#F3F3F1');
+                root.style.setProperty('--border-subtle', '#E5E5E2');
+                root.style.setProperty('--text-primary', '#18181B');
+                root.style.setProperty('--text-secondary', '#52525B');
+                root.style.setProperty('--text-muted', '#8E8E93');
               } catch (e) {}
             })();`,
           }}

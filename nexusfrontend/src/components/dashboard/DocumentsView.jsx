@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FileText,
@@ -634,44 +635,59 @@ export function DocumentsView() {
       <PdfViewer doc={activeDoc} onClose={handleCloseViewer} />
 
       {/* PER-DOCUMENT KNOWLEDGE TREE MODAL */}
-      {treeDoc && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Knowledge Tree for ${treeDoc.name || treeDoc.title || "Document"}`}
-          className="fixed inset-0 z-[75] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center"
-          onClick={() => setTreeDoc(null)}
-        >
+      {treeDoc &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="w-full max-w-5xl h-[88dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Knowledge Tree for ${treeDoc.name || treeDoc.title || "Document"}`}
+            className="fixed inset-0 z-[100] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center"
+            onClick={() => setTreeDoc(null)}
           >
-            <DocumentKnowledgeTree
-              documentId={treeDoc.id || treeDoc._id}
-              documentMeta={treeDoc}
-              onAskAi={(query) => {
-                if (!query) return;
-                selectDocument(treeDoc);
-                setPendingPrompt(query);
-                setTreeDoc(null);
-                setActiveSection("chat");
-              }}
-              onJumpToPage={(pageNumber) => {
-                selectDocument(treeDoc);
-                openCitationPreview({
-                  documentId: treeDoc.id || treeDoc._id,
-                  fileName: treeDoc.name || treeDoc.title || "Document.pdf",
-                  pageNumber: pageNumber || 1,
-                  pageCount: treeDoc.pages || treeDoc.totalPageCount,
-                });
-                setTreeDoc(null);
-                setActiveSection("chat");
-              }}
-              onClose={() => setTreeDoc(null)}
-            />
-          </div>
-        </div>
-      )}
+            <div
+              className="w-full max-w-5xl h-[88dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <DocumentKnowledgeTree
+                documentId={treeDoc.id || treeDoc._id}
+                documentMeta={treeDoc}
+                onAskAi={(query) => {
+                  if (!query) return;
+                  selectDocument(treeDoc);
+                  setPendingPrompt(query);
+                  setTreeDoc(null);
+                  setActiveSection("chat");
+                }}
+                onJumpToPage={(pageNumber, nodeData) => {
+                  const highlightSnippet =
+                    nodeData?.highlightQuery ||
+                    nodeData?.summary ||
+                    nodeData?.title ||
+                    "";
+                  selectDocument(treeDoc);
+                  openCitationPreview({
+                    documentId: treeDoc.id || treeDoc._id,
+                    fileName: treeDoc.name || treeDoc.title || "Document.pdf",
+                    pageNumber: pageNumber || 1,
+                    pageCount: treeDoc.pages || treeDoc.totalPageCount,
+                    ...(highlightSnippet
+                      ? {
+                          text: highlightSnippet,
+                          snippet: highlightSnippet,
+                          highlightText: highlightSnippet,
+                        }
+                      : {}),
+                  });
+                  setTreeDoc(null);
+                  setActiveSection("chat");
+                }}
+                onClose={() => setTreeDoc(null)}
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </motion.div>
   );
 }

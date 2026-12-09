@@ -30,7 +30,15 @@ export default function InlinePdfPreviewPane({
 }) {
   const documentId = citation?.documentId || null;
   const fileName = citation?.documentName || citation?.fileName || "Document.pdf";
-  const snippet = citation?.text || citation?.textSnippet || citation?.snippet || "";
+  const snippet =
+    citation?.text ||
+    citation?.textSnippet ||
+    citation?.snippet ||
+    citation?.highlightText ||
+    citation?.searchQuery ||
+    citation?.quote ||
+    citation?.excerpt ||
+    "";
   const initialPage = Math.max(1, Number(citation?.pageNumber) || 1);
   const initialNumPages =
     Number(citation?.pageCount || citation?.pages || citation?.totalPageCount) || 1;

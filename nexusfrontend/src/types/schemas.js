@@ -175,17 +175,41 @@ export const DEFAULT_OVERVIEW_STATS = Object.freeze({
 });
 
 export const DEFAULT_SETTINGS_CONFIG = Object.freeze({
-  provider: "openai",
+  provider: "groq",
+  model: "openai/gpt-oss-20b",
   useCustomKeys: false,
+  groq: {
+    configured: false,
+    maskedKey: "",
+    model: "openai/gpt-oss-20b",
+  },
   openai: {
     configured: false,
     maskedKey: "",
-    model: "gpt-4o",
+    model: "gpt-4o-mini",
   },
   gemini: {
     configured: false,
     maskedKey: "",
-    model: "gemini-1.5-pro",
+    model: "gemini-2.5-flash",
+  },
+  claude: {
+    configured: false,
+    maskedKey: "",
+    model: "claude-3-5-haiku-latest",
+  },
+  byok: {
+    enabled: false,
+    hasKey: false,
+    provider: "groq",
+    model: "openai/gpt-oss-20b",
+    maskedKey: "",
+    requestsCount: 0,
+    tokensUsed: 0,
+    usage5h: 0,
+    usage24h: 0,
+    usage7d: 0,
+    rateLimit: null,
   },
   general: {
     theme: "light",
@@ -334,7 +358,12 @@ export function createInitialSettings(overrides = {}) {
   return {
     ...DEFAULT_SETTINGS_CONFIG,
     provider: overrides.provider || DEFAULT_SETTINGS_CONFIG.provider,
+    model: overrides.model || DEFAULT_SETTINGS_CONFIG.model,
     useCustomKeys: Boolean(overrides.useCustomKeys),
+    groq: {
+      ...DEFAULT_SETTINGS_CONFIG.groq,
+      ...(overrides.groq || {}),
+    },
     openai: {
       ...DEFAULT_SETTINGS_CONFIG.openai,
       ...(overrides.openai || {}),
@@ -342,6 +371,14 @@ export function createInitialSettings(overrides = {}) {
     gemini: {
       ...DEFAULT_SETTINGS_CONFIG.gemini,
       ...(overrides.gemini || {}),
+    },
+    claude: {
+      ...DEFAULT_SETTINGS_CONFIG.claude,
+      ...(overrides.claude || {}),
+    },
+    byok: {
+      ...DEFAULT_SETTINGS_CONFIG.byok,
+      ...(overrides.byok || {}),
     },
     general: {
       ...DEFAULT_SETTINGS_CONFIG.general,
@@ -549,10 +586,14 @@ export function formatOverviewStats(raw) {
 export function formatSettingsConfig(raw) {
   if (!raw || typeof raw !== "object") return createInitialSettings();
   return createInitialSettings({
-    provider: raw.provider || "openai",
-    useCustomKeys: Boolean(raw.useCustomKeys),
+    provider: raw.provider || raw.byok?.provider || "groq",
+    model: raw.model || raw.byok?.model || "",
+    useCustomKeys: Boolean(raw.useCustomKeys ?? raw.byok?.enabled),
+    groq: raw.groq || {},
     openai: raw.openai || {},
     gemini: raw.gemini || {},
+    claude: raw.claude || {},
+    byok: raw.byok || {},
     general: raw.general || {},
   });
 }

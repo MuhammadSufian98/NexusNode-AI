@@ -291,6 +291,37 @@ export const useAuth = create((set, get) => ({
       };
     }),
 
+  updateByok: (nextByok) =>
+    set((state) => {
+      if (!nextByok || typeof nextByok !== "object" || !state.user) return state;
+      const prevByok = state.user.byok || {};
+      const tokensUsed = Number(nextByok.totalTokens ?? nextByok.tokensUsed ?? prevByok.tokensUsed ?? 0);
+      const requestsCount = Number(nextByok.totalRequests ?? nextByok.requestsCount ?? prevByok.requestsCount ?? 0);
+      const usage5h = Number(nextByok.tokens5h ?? nextByok.usage5h ?? prevByok.usage5h ?? tokensUsed);
+      const usage24h = Number(nextByok.tokens24h ?? nextByok.usage24h ?? prevByok.usage24h ?? tokensUsed);
+      const usage7d = Number(nextByok.tokens7d ?? nextByok.usage7d ?? prevByok.usage7d ?? tokensUsed);
+      return {
+        user: {
+          ...state.user,
+          byok: {
+            ...prevByok,
+            ...nextByok,
+            requestsCount,
+            totalRequests: requestsCount,
+            tokensUsed,
+            totalTokens: tokensUsed,
+            usage5h,
+            tokens5h: usage5h,
+            usage24h,
+            tokens24h: usage24h,
+            usage7d,
+            tokens7d: usage7d,
+            rateLimit: nextByok.rateLimit !== undefined ? nextByok.rateLimit : prevByok.rateLimit ?? null,
+          },
+        },
+      };
+    }),
+
   authView: "login",
   direction: 0,
 

@@ -9,6 +9,12 @@ import DocumentChunk from "../rag/documentChunks.model.js";
 import { getEmbedding } from "../rag/rag.controller.js";
 import { scoreAndSortChunks } from "../utils/vectorMath.js";
 import { decryptSecret } from "../utils/cryptoVault.js";
+import {
+  resolveUserByokCredentials,
+  executeByokCompletion,
+  streamByokCompletion,
+  recordByokUsage,
+} from "../utils/byokRouter.js";
 import groq from "../utils/groq.js";
 import {
   createResilientGroqCompletion,
@@ -708,20 +714,22 @@ export const handleChatMessage = async (req, res) => {
 
     // Load User Preferences & BYOK Configuration
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
+      "byok customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
 
-    // Check custom BYOK key vs system default Groq quota
+    // Check BYOK key (new vault) or legacy customLlmConfig vs system default Groq quota
+    const byokCreds = await resolveUserByokCredentials(req.user._id);
     const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
     const provider = userRecord?.customLlmConfig?.preferredProvider;
-    const hasCustomKey = Boolean(
+    const hasLegacyCustomKey = Boolean(
       useCustomKeys && (
         (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
         (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
       ),
     );
+    const hasCustomKey = Boolean(byokCreds) || hasLegacyCustomKey;
 
     const quota = await getUserQuotaStatus(userRecord);
     if (!hasCustomKey && userRecord?.planTier !== "unlimited") {
@@ -729,8 +737,13 @@ export const handleChatMessage = async (req, res) => {
       if (dailyLimit > 0 && quota.tokens.used >= dailyLimit) {
         return res.status(429).json({
           success: false,
-          error: "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
-          message: "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
+          error: "DAILY_TOKEN_LIMIT_REACHED",
+          message: "You have used all your daily platform tokens.",
+          quotaResetAt: quota?.tokens?.resetsAt
+            ? new Date(quota.tokens.resetsAt).toISOString()
+            : null,
+          tokensUsedToday: quota.tokens.used,
+          dailyLimit,
           quota,
         });
       }
@@ -780,9 +793,28 @@ export const handleChatMessage = async (req, res) => {
 
     let assistantResponseText = "";
     let executionSuccess = false;
+    let byokUsage = null;
+    let byokRateLimit = null;
+
+    // 0. Unified BYOK Multi-Provider Route (Groq / OpenAI / Gemini / Claude)
+    if (byokCreds) {
+      const byokResult = await executeByokCompletion({
+        provider: byokCreds.provider,
+        apiKey: byokCreds.apiKey,
+        model: byokCreds.model,
+        messages: groqMessages,
+        temperature: 0.2,
+        maxTokens: Number(process.env.GROQ_MAX_TOKENS) || 1024,
+      });
+      assistantResponseText = byokResult.text || "No response generated.";
+      byokUsage = byokResult.usage;
+      byokRateLimit = byokResult.rateLimit || null;
+      executionSuccess = true;
+    }
 
     // A. Custom OpenAI Route
     if (
+      !executionSuccess &&
       useCustomKeys &&
       provider === "openai" &&
       userRecord?.customLlmConfig?.openaiKey
@@ -909,7 +941,10 @@ export const handleChatMessage = async (req, res) => {
     const responseChars = (assistantResponseText || "").length;
     const totalTokens = Math.ceil((promptChars + responseChars) / 4);
 
-    if (!hasCustomKey && totalTokens > 0) {
+    let updatedByok = null;
+    if (byokCreds && byokUsage) {
+      updatedByok = await recordByokUsage(req.user._id, byokUsage, byokRateLimit);
+    } else if (!hasCustomKey && !userRecord?.byok?.enabled && totalTokens > 0) {
       await User.updateOne(
         { _id: req.user._id },
         {
@@ -929,6 +964,7 @@ export const handleChatMessage = async (req, res) => {
       assistantMessage: assistantMsg,
       citations,
       quota: updatedQuota,
+      ...(updatedByok ? { byok: updatedByok } : {}),
       conversationId: conversation._id,
       sessionId: conversation._id,
       title: generatedTitle || conversation.title,
@@ -1219,20 +1255,22 @@ export const handleChatStream = async (req, res) => {
 
     // 6. Load User Preferences, Quota, and Conversation History
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
+      "byok customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
 
-    // Check custom BYOK key vs system default Groq quota
+    // Check BYOK key (new vault) or legacy customLlmConfig vs system default Groq quota
+    const byokCreds = await resolveUserByokCredentials(req.user._id);
     const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
     const provider = userRecord?.customLlmConfig?.preferredProvider;
-    const hasCustomKey = Boolean(
+    const hasLegacyCustomKey = Boolean(
       useCustomKeys && (
         (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
         (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
       ),
     );
+    const hasCustomKey = Boolean(byokCreds) || hasLegacyCustomKey;
 
     const quota = await getUserQuotaStatus(userRecord);
     if (!hasCustomKey && userRecord?.planTier !== "unlimited") {
@@ -1241,8 +1279,13 @@ export const handleChatStream = async (req, res) => {
         res.write(
           `data: ${JSON.stringify({
             type: "error",
-            message:
-              "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
+            error: "DAILY_TOKEN_LIMIT_REACHED",
+            message: "You have used all your daily platform tokens.",
+            quotaResetAt: quota?.tokens?.resetsAt
+              ? new Date(quota.tokens.resetsAt).toISOString()
+              : null,
+            tokensUsedToday: quota.tokens.used,
+            dailyLimit,
             quota,
           })}\n\n`,
         );
@@ -1513,9 +1556,36 @@ export const handleChatStream = async (req, res) => {
 
     let fullResponse = "";
     let executionSuccess = false;
+    let streamByokUsage = null;
+    let streamByokRateLimit = null;
+
+    // 0. Unified BYOK Streaming Route (Groq / OpenAI / Gemini / Claude)
+    if (byokCreds) {
+      const byokResult = await streamByokCompletion({
+        provider: byokCreds.provider,
+        apiKey: byokCreds.apiKey,
+        model: byokCreds.model,
+        messages: groqMessages,
+        temperature: 0.2,
+        maxTokens:
+          effectiveSearchMode === "web_fallback"
+            ? 3072
+            : Number(process.env.GROQ_MAX_TOKENS) || 3072,
+        signal: abortController.signal,
+        onToken: (token) => {
+          if (!abortController.signal.aborted) {
+            res.write(`data: ${JSON.stringify({ type: "token", token })}\n\n`);
+          }
+        },
+      });
+      fullResponse = byokResult.text;
+      streamByokUsage = byokResult.usage;
+      streamByokRateLimit = byokResult.rateLimit || null;
+      executionSuccess = true;
+    }
 
     // A. Custom OpenAI Route
-    if (useCustomKeys && provider === "openai" && userRecord?.customLlmConfig?.openaiKey) {
+    if (!executionSuccess && useCustomKeys && provider === "openai" && userRecord?.customLlmConfig?.openaiKey) {
       const decryptedOpenAIKey = decryptSecret(userRecord.customLlmConfig.openaiKey);
       if (decryptedOpenAIKey) {
         try {
@@ -1664,7 +1734,10 @@ export const handleChatStream = async (req, res) => {
     const responseChars = (fullResponse || "").length;
     const totalTokens = Math.ceil((promptChars + responseChars) / 4);
 
-    if (!hasCustomKey && totalTokens > 0) {
+    let updatedByok = null;
+    if (byokCreds && streamByokUsage) {
+      updatedByok = await recordByokUsage(req.user._id, streamByokUsage, streamByokRateLimit);
+    } else if (!hasCustomKey && !userRecord?.byok?.enabled && totalTokens > 0) {
       await User.updateOne(
         { _id: req.user._id },
         {
@@ -1712,6 +1785,7 @@ export const handleChatStream = async (req, res) => {
         : {}),
       ...(generatedTitle ? { title: generatedTitle } : {}),
       quota: updatedQuota,
+      ...(updatedByok ? { byok: updatedByok } : {}),
       grounded: isGrounded,
       sourceType: resolvedSourceType,
       ...(isLlmAbstention
@@ -2024,20 +2098,22 @@ export const editChatMessage = async (req, res) => {
     });
 
     const userRecord = await User.findById(req.user._id).select(
-      "customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
+      "byok customLlmConfig ragPreferences personalization plan planTier limits features tokensUsedToday webSearchesUsedToday dailyUsageDate usage",
     );
     const ragPreferences = userRecord?.ragPreferences || {};
     const shouldRedactPII = ragPreferences?.piiRedactionEnabled ?? true;
 
-    // Check custom BYOK key vs system default Groq quota
+    // Check BYOK key (new vault) or legacy customLlmConfig vs system default Groq quota
+    const byokCreds = await resolveUserByokCredentials(req.user._id);
     const useCustomKeys = userRecord?.customLlmConfig?.useCustomKeys;
     const provider = userRecord?.customLlmConfig?.preferredProvider;
-    const hasCustomKey = Boolean(
+    const hasLegacyCustomKey = Boolean(
       useCustomKeys && (
         (provider === "openai" && userRecord?.customLlmConfig?.openaiKey) ||
         (provider === "gemini" && userRecord?.customLlmConfig?.geminiKey)
       ),
     );
+    const hasCustomKey = Boolean(byokCreds) || hasLegacyCustomKey;
 
     if (!hasCustomKey && userRecord?.planTier !== "unlimited") {
       const quota = await getUserQuotaStatus(userRecord);
@@ -2045,8 +2121,13 @@ export const editChatMessage = async (req, res) => {
       if (dailyLimit > 0 && quota.tokens.used >= dailyLimit) {
         return res.status(429).json({
           success: false,
-          message:
-            "Daily AI token quota reached. Add your own API key in Settings or wait for tomorrow's reset.",
+          error: "DAILY_TOKEN_LIMIT_REACHED",
+          message: "You have used all your daily platform tokens.",
+          quotaResetAt: quota?.tokens?.resetsAt
+            ? new Date(quota.tokens.resetsAt).toISOString()
+            : null,
+          tokensUsedToday: quota.tokens.used,
+          dailyLimit,
           quota,
         });
       }
@@ -2077,15 +2158,32 @@ export const editChatMessage = async (req, res) => {
       { role: "user", content: maskedUserQuery },
     ];
 
-    const chatCompletion = await createResilientGroqCompletion(groq, {
-      messages: groqMessages,
-      model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
-      temperature: 0.2,
-      max_tokens: Number(process.env.GROQ_MAX_TOKENS) || 1024,
-    });
+    let assistantResponseText = "No response generated.";
+    let regenByokUsage = null;
+    let regenByokRateLimit = null;
+    if (byokCreds) {
+      const byokResult = await executeByokCompletion({
+        provider: byokCreds.provider,
+        apiKey: byokCreds.apiKey,
+        model: byokCreds.model,
+        messages: groqMessages,
+        temperature: 0.2,
+        maxTokens: Number(process.env.GROQ_MAX_TOKENS) || 1024,
+      });
+      assistantResponseText = byokResult.text || "No response generated.";
+      regenByokUsage = byokResult.usage;
+      regenByokRateLimit = byokResult.rateLimit || null;
+    } else {
+      const chatCompletion = await createResilientGroqCompletion(groq, {
+        messages: groqMessages,
+        model: process.env.GROQ_MODEL || "openai/gpt-oss-120b",
+        temperature: 0.2,
+        max_tokens: Number(process.env.GROQ_MAX_TOKENS) || 1024,
+      });
 
-    const assistantResponseText =
-      chatCompletion.choices[0]?.message?.content || "No response generated.";
+      assistantResponseText =
+        chatCompletion.choices[0]?.message?.content || "No response generated.";
+    }
 
     const citations = extractVerifiedCitations(assistantResponseText, indexToCitationMap, results);
 
@@ -2131,7 +2229,10 @@ export const editChatMessage = async (req, res) => {
     const responseChars = (assistantResponseText || "").length;
     const totalTokens = Math.ceil((promptChars + responseChars) / 4);
 
-    if (!hasCustomKey && totalTokens > 0) {
+    let updatedByok = null;
+    if (byokCreds && regenByokUsage) {
+      updatedByok = await recordByokUsage(req.user._id, regenByokUsage, regenByokRateLimit);
+    } else if (!hasCustomKey && !userRecord?.byok?.enabled && totalTokens > 0) {
       await User.updateOne(
         { _id: req.user._id },
         {
@@ -2147,6 +2248,7 @@ export const editChatMessage = async (req, res) => {
       success: true,
       userMessage,
       assistantMessage: updatedAssistantMessage,
+      ...(updatedByok ? { byok: updatedByok } : {}),
     });
   } catch (error) {
     const safeMessage = sanitizeErrorMessage(error);

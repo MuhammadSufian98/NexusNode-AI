@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Cpu,
@@ -11,8 +11,6 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
-  Sun,
-  Moon,
   Loader2,
   ShieldCheck,
   CheckCircle2,
@@ -25,10 +23,12 @@ import {
   Sliders,
   Terminal,
   Sparkles,
+  HelpCircle,
 } from "lucide-react";
 import { useSettingsStore, useDocumentStore, useAuth, useUiStore } from "@/store";
-import { useThemeStore } from "@/store/themeStore";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
+import ApiKeyGuideModal from "@/components/settings/ApiKeyGuideModal";
+import { BYOK_PROVIDERS, getProviderMeta } from "@/lib/byokProviders";
 import {
   useCompanion,
   COMPANION_AURAS,
@@ -52,10 +52,10 @@ const TABS = [
   },
   {
     id: "general",
-    label: "Appearance & Language",
-    tag: "Theme & Mode",
+    label: "Workspace & Companion",
+    tag: "Language & Nexo",
     icon: Globe,
-    description: "Theme, presets & locale",
+    description: "Localization & Nexo companion",
   },
 ];
 
@@ -72,29 +72,28 @@ const tabVariants = {
 export function SettingsView() {
   const savedConfig = useSettingsStore((state) => state.savedConfig);
   const selectedProvider = useSettingsStore((state) => state.selectedProvider);
+  const selectedModel = useSettingsStore((state) => state.selectedModel);
   const useCustomKeys = useSettingsStore((state) => state.useCustomKeys);
   const apiKey = useSettingsStore((state) => state.apiKey);
-  const theme = useSettingsStore((state) => state.theme);
   const language = useSettingsStore((state) => state.language);
   const loadingConfig = useSettingsStore((state) => state.loadingConfig);
   const savingKey = useSettingsStore((state) => state.savingKey);
+  const togglingKey = useSettingsStore((state) => state.togglingKey);
+  const removingKey = useSettingsStore((state) => state.removingKey);
   const wiping = useSettingsStore((state) => state.wiping);
   const resetting = useSettingsStore((state) => state.resetting);
   const indexing = useSettingsStore((state) => state.indexing);
   const loadSettings = useSettingsStore((state) => state.loadSettings);
   const saveNeuralKey = useSettingsStore((state) => state.saveNeuralKey);
+  const toggleCustomKeys = useSettingsStore((state) => state.toggleCustomKeys);
+  const removeNeuralKey = useSettingsStore((state) => state.removeNeuralKey);
   const purgeVault = useSettingsStore((state) => state.purgeVault);
   const clearChatLogs = useSettingsStore((state) => state.clearChatLogs);
   const reindexAssets = useSettingsStore((state) => state.reindexAssets);
   const setSelectedProvider = useSettingsStore((state) => state.setSelectedProvider);
+  const setSelectedModel = useSettingsStore((state) => state.setSelectedModel);
   const setApiKey = useSettingsStore((state) => state.setApiKey);
-  const setTheme = useSettingsStore((state) => state.setTheme);
   const setLanguage = useSettingsStore((state) => state.setLanguage);
-
-  const currentMode = useThemeStore((state) => state.mode);
-  const setMode = useThemeStore((state) => state.setMode);
-  const currentPreset = useThemeStore((state) => state.preset);
-  const setPreset = useThemeStore((state) => state.setPreset);
 
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
 
@@ -130,9 +129,15 @@ export function SettingsView() {
       ? Math.min(100, Math.round((docsUsed / docsLimit) * 100))
       : quota.documents?.percent ?? 0;
 
-  const [activeTab, setActiveTab] = useState("neural");
+  const settingsTab = useUiStore((state) => state.settingsTab);
+  const focusByok = useUiStore((state) => state.focusByok);
+  const clearFocusByok = useUiStore((state) => state.clearFocusByok);
+  const [activeTab, setActiveTab] = useState(settingsTab || "neural");
   const setShowTutorial = useAuth((state) => state.setShowTutorial);
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const byokSectionRef = useRef(null);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [keyFeedback, setKeyFeedback] = useState(null);
   const {
     name: companionName,
     config: companionConfig,
@@ -152,13 +157,43 @@ export function SettingsView() {
     loadSettings();
   }, [loadSettings]);
 
+  useEffect(() => {
+    if (!focusByok) return;
+    clearFocusByok();
+    const timer = setTimeout(() => {
+      setActiveTab("neural");
+      byokSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [focusByok, clearFocusByok]);
+
+  const activeProviderMeta = getProviderMeta(selectedProvider);
+  const activeSavedProvider = savedConfig?.[selectedProvider] || {};
+  const hasSavedKey = Boolean(
+    activeSavedProvider.configured ||
+      user?.byok?.hasKey ||
+      Object.values(savedConfig || {}).some((entry) => entry?.configured)
+  );
+  const bannerMaskedKey =
+    activeSavedProvider.maskedKey || user?.byok?.maskedKey || "••••••••";
+
   const handleSaveKey = async () => {
-    if (!apiKey.trim()) return;
-    await saveNeuralKey({
+    if (!apiKey.trim()) {
+      setKeyFeedback({ type: "error", text: "Please enter an API key before verifying." });
+      return;
+    }
+    setKeyFeedback(null);
+    const res = await saveNeuralKey({
       provider: selectedProvider,
+      model: selectedModel,
       apiKey: apiKey.trim(),
       useCustomKeys: true,
     });
+    if (res?.ok) {
+      setKeyFeedback({ type: "success", text: res.message || "Key verified and encrypted." });
+    } else {
+      setKeyFeedback({ type: "error", text: res?.message || "Key verification failed." });
+    }
   };
 
   const handleWipeVault = async () => {
@@ -478,177 +513,279 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                {/* Header Banner */}
-                <div className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-1.5 shadow-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-text-muted">
-                        Custom AI Keys (Optional)
-                      </span>
-                      <InfoTooltip text="Use your own Groq, OpenAI, or Gemini API keys if you prefer, or rely on NexusNode's built-in intelligent defaults. Your keys are encrypted locally and never exposed." />
-                    </div>
-                    <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500">
-                      <ShieldCheck size={11} />
-                      <span className="font-mono text-[9px] font-bold uppercase">
-                        {useCustomKeys ? "Custom Key Active" : "Default Built-In AI"}
-                      </span>
-                    </div>
-                  </div>
-                  <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
-                    AI Provider & API Keys
-                  </h3>
-                  <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
-                    By default, NexusNode provides fast, high-quality answers out of the box. You can optionally add your private OpenAI or Gemini API keys below for direct account billing.
-                  </p>
-                </div>
-
-                {/* Provider Choice Cards */}
-                <div className="space-y-2">
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-muted px-1">
-                    Select AI Provider
-                  </span>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {/* OpenAI Card */}
-                    <div
-                      onClick={() => setSelectedProvider("openai")}
-                      className={`p-4 rounded-2xl border-2 transition-colors cursor-pointer flex flex-col justify-between active:scale-[0.98] transition-transform duration-100 ease-out ${
-                        selectedProvider === "openai"
-                          ? "bg-accent-soft border-accent ring-1 ring-accent"
-                          : "bg-surface border-border-subtle hover:border-border-subtle"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center font-bold text-xs text-text-primary">
-                            OA
-                          </div>
-                          <div>
-                            <p className="text-xs font-bold text-text-primary">
-                              OpenAI API
-                            </p>
-                            <p className="font-mono text-[9px] text-text-muted">
-                              GPT-4o • GPT-4o-mini
-                            </p>
-                          </div>
-                        </div>
-
-                        {savedConfig.openai?.configured && (
-                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md">
-                            <CheckCircle2 size={10} /> Saved
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-text-secondary leading-relaxed">
-                        High-reasoning synthesis for complex formulas, proofs,
-                        and multi-step logic.
-                      </p>
-                    </div>
-
-                    {/* Google Gemini Card */}
-                    <div
-                      onClick={() => setSelectedProvider("gemini")}
-                      className={`p-4 rounded-2xl border-2 transition-colors cursor-pointer flex flex-col justify-between active:scale-[0.98] transition-transform duration-100 ease-out ${
-                        selectedProvider === "gemini"
-                          ? "bg-accent-soft border-accent ring-1 ring-accent"
-                          : "bg-surface border-border-subtle hover:border-border-subtle"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-8 h-8 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center font-bold text-xs text-text-primary">
-                            GM
-                          </div>
-                          <div>
-                            <p className="text-xs font-bold text-text-primary">
-                              Google Gemini
-                            </p>
-                            <p className="font-mono text-[9px] text-text-muted">
-                              Gemini 1.5 Pro • Flash
-                            </p>
-                          </div>
-                        </div>
-
-                        {savedConfig.gemini?.configured && (
-                          <span className="flex items-center gap-1 text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded-md">
-                            <CheckCircle2 size={10} /> Saved
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-text-secondary leading-relaxed">
-                        Extended token context windows with rapid multimodal
-                        cross-examination.
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* API Key Vault Input Form */}
-                <div className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-3 shadow-xs">
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label className="text-xs font-bold text-text-primary">
-                        {selectedProvider === "openai"
-                          ? "OpenAI"
-                          : "Google Gemini"}{" "}
-                        Secret Key
-                      </label>
-                      {savedConfig[selectedProvider]?.configured && (
-                        <span className="font-mono text-[10px] text-text-muted">
-                          Active: {savedConfig[selectedProvider]?.maskedKey}
+                {/* API Keys & Custom Models (BYOK) Section */}
+                <div
+                  ref={byokSectionRef}
+                  className="p-4 sm:p-5 rounded-xl bg-surface border border-border-subtle space-y-4 shadow-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border-subtle/70">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-text-muted">
+                          Bring Your Own Key (BYOK)
                         </span>
-                      )}
+                        <InfoTooltip text="Encrypted with AES-256-GCM at rest. Platform daily tokens are paused while your custom key is active." />
+                      </div>
+                      <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
+                        API Keys &amp; Custom Models (BYOK)
+                      </h3>
                     </div>
-                    <p className="font-mono text-[10px] text-text-muted mt-0.5">
-                      Credentials are encrypted into your local hardware vault
-                    </p>
-                  </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <div className="relative flex-1">
-                      <Key
-                        size={13}
-                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
-                      />
-                      <input
-                        type={showApiKey ? "text" : "password"}
-                        value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
-                        placeholder={
-                          selectedProvider === "openai"
-                            ? "sk-proj-..."
-                            : "AIzaSy..."
-                        }
-                        className="w-full bg-surface-elevated border border-border-subtle focus:border-accent focus:bg-surface rounded-xl py-2 pl-9 pr-10 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none transition-all"
-                      />
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setShowApiKey(!showApiKey)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary p-0.5 cursor-pointer"
-                        title={showApiKey ? "Hide Key" : "Show Key"}
+                        onClick={() => setIsGuideOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-elevated hover:bg-accent-soft border border-border-subtle hover:border-accent/30 text-[11px] font-semibold text-text-primary transition-colors cursor-pointer"
                       >
-                        {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                        <HelpCircle size={13} className="text-accent" />
+                        <span>How to Get Your API Key</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={useCustomKeys}
+                        disabled={togglingKey || !hasSavedKey}
+                        onClick={() => toggleCustomKeys(!useCustomKeys)}
+                        title={
+                          hasSavedKey
+                            ? "Enable or pause your custom API key"
+                            : "Save an API key first to enable BYOK"
+                        }
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-[10px] font-mono font-bold uppercase transition-all cursor-pointer disabled:opacity-50 ${
+                          useCustomKeys
+                            ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-500"
+                            : "bg-surface-elevated border-border-subtle text-text-muted"
+                        }`}
+                      >
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            useCustomKeys ? "bg-emerald-500 animate-pulse" : "bg-text-muted"
+                          }`}
+                        />
+                        <span>{useCustomKeys ? "Personal Key Active" : "Personal Key Paused"}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Connected Personal API Key Status Banner */}
+                  {hasSavedKey && (
+                    <div
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        useCustomKeys
+                          ? "bg-emerald-500/10 border-emerald-500/35"
+                          : "bg-surface-elevated/80 border-border-subtle"
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-bold uppercase tracking-wider border ${
+                              useCustomKeys
+                                ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
+                                : "bg-surface border-border-subtle text-text-secondary"
+                            }`}
+                          >
+                            <CheckCircle2 size={11} />
+                            <span>
+                              {useCustomKeys
+                                ? "Active • Using Personal API Key"
+                                : "Paused • Using NexusNode Free Quota"}
+                            </span>
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-text-primary">
+                            {activeProviderMeta.name} • {selectedModel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-text-secondary leading-snug">
+                          Connected Personal API Key:{" "}
+                          <span className="font-mono font-semibold text-text-primary">
+                            {bannerMaskedKey}
+                          </span>
+                        </p>
+                      </div>
+
+                      {activeSavedProvider.configured && (
+                        <button
+                          type="button"
+                          disabled={removingKey}
+                          onClick={() => removeNeuralKey(selectedProvider)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/15 text-rose-500 text-[11px] font-semibold cursor-pointer disabled:opacity-40 shrink-0 self-start sm:self-auto"
+                        >
+                          <Trash2 size={12} />
+                          <span>Remove Key</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* 4-Provider Segmented Selector */}
+                  <div className="space-y-2">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-text-muted">
+                      Select AI Provider
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {BYOK_PROVIDERS.map((p) => {
+                        const isSelected = selectedProvider === p.id;
+                        const isSaved = Boolean(savedConfig?.[p.id]?.configured);
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedProvider(p.id);
+                              setKeyFeedback(null);
+                            }}
+                            className={`p-3 rounded-xl border text-left transition-all cursor-pointer active:scale-[0.98] ${
+                              isSelected
+                                ? "bg-accent-soft border-accent ring-1 ring-accent"
+                                : "bg-surface-elevated/60 border-border-subtle hover:border-accent/40"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1.5 mb-1">
+                              <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-surface border border-border-subtle text-text-primary">
+                                {p.short}
+                              </span>
+                              {isSaved && (
+                                <span className="inline-flex items-center gap-0.5 text-[9px] font-bold text-emerald-500 bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded">
+                                  <CheckCircle2 size={9} />
+                                  <span>Saved</span>
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-bold text-text-primary truncate">
+                              {p.name}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Dynamic Model Selector Dropdown */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="byok-model-select"
+                        className="text-xs font-bold text-text-primary block"
+                      >
+                        Model Selection ({activeProviderMeta.name})
+                      </label>
+                      <select
+                        id="byok-model-select"
+                        value={selectedModel}
+                        onChange={(e) => setSelectedModel(e.target.value)}
+                        className="w-full bg-surface-elevated border border-border-subtle focus:border-accent rounded-xl py-2 px-3 text-xs font-mono text-text-primary outline-none cursor-pointer"
+                      >
+                        {activeProviderMeta.models.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Saved Key Status Pill + Remove Action */}
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-bold text-text-primary block">
+                        Stored Key Status
+                      </span>
+                      <div className="h-[34px] px-3 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-between gap-2">
+                        {activeSavedProvider.configured ? (
+                          <>
+                            <span className="font-mono text-[11px] text-emerald-500 font-semibold truncate">
+                              {activeSavedProvider.maskedKey || "Configured"}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={removingKey}
+                              onClick={() => removeNeuralKey(selectedProvider)}
+                              className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-rose-500 hover:text-rose-400 cursor-pointer disabled:opacity-40 shrink-0"
+                            >
+                              <Trash2 size={12} />
+                              <span>Remove Key</span>
+                            </button>
+                          </>
+                        ) : (
+                          <span className="font-mono text-[11px] text-text-muted">
+                            No {activeProviderMeta.name} key saved yet
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* API Key Input & Verify Button */}
+                  <div className="space-y-2">
+                    <label
+                      htmlFor="byok-api-key-input"
+                      className="text-xs font-bold text-text-primary block"
+                    >
+                      {activeProviderMeta.name} Secret Key
+                    </label>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="relative flex-1">
+                        <Key
+                          size={13}
+                          className="absolute left-3.5 top-1/2 -translate-y-1/2 text-text-muted"
+                        />
+                        <input
+                          id="byok-api-key-input"
+                          type={showApiKey ? "text" : "password"}
+                          value={apiKey}
+                          onChange={(e) => {
+                            setApiKey(e.target.value);
+                            if (keyFeedback) setKeyFeedback(null);
+                          }}
+                          placeholder={activeProviderMeta.placeholder}
+                          className="w-full bg-surface-elevated border border-border-subtle focus:border-accent focus:bg-surface rounded-xl py-2 pl-9 pr-10 text-xs font-mono text-text-primary placeholder:text-text-muted outline-none transition-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowApiKey(!showApiKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-text-muted hover:text-text-primary p-0.5 cursor-pointer"
+                          title={showApiKey ? "Hide Key" : "Show Key"}
+                        >
+                          {showApiKey ? <EyeOff size={13} /> : <Eye size={13} />}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleSaveKey}
+                        disabled={savingKey || !apiKey.trim()}
+                        className="flex items-center justify-center gap-1.5 px-4 py-2 bg-accent text-accent-fg hover:opacity-95 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0 shadow-xs"
+                      >
+                        {savingKey ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin" />
+                            <span>Verifying...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Lock size={13} />
+                            <span>Verify &amp; Save Key</span>
+                          </>
+                        )}
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleSaveKey}
-                      disabled={savingKey || !apiKey.trim()}
-                      className="flex items-center justify-center gap-1.5 px-4 py-2 bg-accent text-accent-fg hover:opacity-95 rounded-lg text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer shrink-0 shadow-xs"
-                    >
-                      {savingKey ? (
-                        <>
-                          <Loader2 size={13} className="animate-spin" />
-                          <span>Encrypting...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Lock size={13} />
-                          <span>Encrypt & Store</span>
-                        </>
-                      )}
-                    </button>
+                    {keyFeedback && (
+                      <p
+                        className={`text-[11px] font-medium flex items-center gap-1.5 ${
+                          keyFeedback.type === "success"
+                            ? "text-emerald-500"
+                            : "text-rose-500"
+                        }`}
+                      >
+                        {keyFeedback.type === "success" ? (
+                          <CheckCircle2 size={12} />
+                        ) : (
+                          <AlertTriangle size={12} />
+                        )}
+                        <span>{keyFeedback.text}</span>
+                      </p>
+                    )}
                   </div>
                 </div>
               </motion.div>
@@ -840,139 +977,28 @@ export function SettingsView() {
               >
                 <div className="p-4 sm:p-5 rounded-2xl bg-surface border border-border-subtle space-y-1">
                   <h3 className="text-sm sm:text-base font-extrabold text-text-primary tracking-tight">
-                    Workspace & Theme Configuration
+                    Workspace &amp; Companion Preferences
                   </h3>
                   <p className="text-xs text-text-secondary leading-relaxed max-w-xl">
-                    Configure your workspace color preset, clean tonal appearance, and system localization.
+                    Configure system localization and customize your interactive Nexo companion.
                   </p>
                 </div>
 
-                {/* Color Presets Picker */}
-                <div className="p-4 sm:p-5 rounded-2xl bg-surface border border-border-subtle space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="text-xs font-bold text-text-primary block">
-                        Color Theme Preset
-                      </label>
-                      <p className="text-[11px] text-text-muted mt-0.5">
-                        Instantly recolors surfaces, citation badges, and brand highlights.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {[
-                      {
-                        key: "slateIndigo",
-                        name: "Slate Indigo",
-                        desc: "Claude & Gemini precision blue with daylight neutrality",
-                        dot: currentMode === "dark" ? "#60A5FA" : "#2563EB",
-                      },
-                      {
-                        key: "claudeTerracotta",
-                        name: "Claude Terracotta",
-                        desc: "Warm editorial warmth inspired by Anthropic Claude",
-                        dot: currentMode === "dark" ? "#E07A57" : "#C96442",
-                      },
-                      {
-                        key: "emeraldSage",
-                        name: "Emerald Sage",
-                        desc: "Scientific and academic deep research intelligence",
-                        dot: currentMode === "dark" ? "#2DD4BF" : "#0D9488",
-                      },
-                    ].map((p) => {
-                      const isSelected = currentPreset === p.key;
-                      return (
-                        <button
-                          key={p.key}
-                          type="button"
-                          onClick={() => setPreset(p.key)}
-                          className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer relative active:scale-[0.98] ${
-                            isSelected
-                              ? "bg-accent-soft border-accent ring-1 ring-accent shadow-xs"
-                              : "bg-surface-elevated border-border-subtle hover:bg-surface hover:border-border-subtle"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="w-3.5 h-3.5 rounded-full border border-white/20 shadow-xs"
-                                style={{ backgroundColor: p.dot }}
-                              />
-                              <span className="text-xs font-bold text-text-primary">
-                                {p.name}
-                              </span>
-                            </div>
-                            {isSelected && (
-                              <CheckCircle2 size={14} className="text-accent shrink-0" />
-                            )}
-                          </div>
-                          <p className="text-[11px] text-text-muted leading-relaxed">
-                            {p.desc}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {/* Theme Mode Selector */}
-                  <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-2.5">
-                    <label className="text-xs font-bold text-text-primary block">
-                      Interface Mode
-                    </label>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode("light");
-                          setTheme("light");
-                        }}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
-                          currentMode === "light"
-                            ? "bg-accent-soft border-accent text-accent font-semibold"
-                            : "bg-surface-elevated border-border-subtle text-text-secondary hover:bg-surface"
-                        }`}
-                      >
-                        <Sun size={14} />
-                        <span>Light Mode</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode("dark");
-                          setTheme("dark");
-                        }}
-                        className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out ${
-                          currentMode === "dark"
-                            ? "bg-accent-soft border-accent text-accent font-semibold"
-                            : "bg-surface-elevated border-border-subtle text-text-secondary hover:bg-surface"
-                        }`}
-                      >
-                        <Moon size={14} />
-                        <span>Dark Mode</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Language Selector */}
-                  <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-2.5">
-                    <label className="text-xs font-bold text-text-primary block">
-                      Localization
-                    </label>
-                    <select
-                      value={language}
-                      onChange={(e) => setLanguage(e.target.value)}
-                      className="w-full bg-surface-elevated border border-border-subtle rounded-xl p-2.5 text-xs font-medium text-text-primary focus:outline-none focus:border-accent cursor-pointer"
-                    >
-                      <option value="en">English (United States)</option>
-                      <option value="es">Español (Spanish)</option>
-                      <option value="fr">Français (French)</option>
-                      <option value="de">Deutsch (German)</option>
-                    </select>
-                  </div>
+                {/* Language Selector */}
+                <div className="p-4 rounded-2xl bg-surface border border-border-subtle space-y-2.5">
+                  <label className="text-xs font-bold text-text-primary block">
+                    Localization
+                  </label>
+                  <select
+                    value={language}
+                    onChange={(e) => setLanguage(e.target.value)}
+                    className="w-full bg-surface-elevated border border-border-subtle rounded-xl p-2.5 text-xs font-medium text-text-primary focus:outline-none focus:border-accent cursor-pointer"
+                  >
+                    <option value="en">English (United States)</option>
+                    <option value="es">Español (Spanish)</option>
+                    <option value="fr">Français (French)</option>
+                    <option value="de">Deutsch (German)</option>
+                  </select>
                 </div>
 
                 {/* AI Companion (Nexo) Settings Card */}
@@ -1103,6 +1129,12 @@ export function SettingsView() {
           </AnimatePresence>
         </div>
       </section>
+
+      <ApiKeyGuideModal
+        isOpen={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
+        initialProvider={selectedProvider}
+      />
     </div>
   );
 }
