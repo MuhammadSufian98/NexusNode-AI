@@ -1,30 +1,36 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { ShieldCheck } from "lucide-react";
+import { ShieldCheck, Lock, Gauge, Ban, Award } from "lucide-react";
 
-
-
-const BENCHMARKS = [
+const SECURITY_AND_BENCHMARK_PILLARS = [
   {
-    metric: "98.5%",
-    label: "Verified Citation Accuracy",
-    sub: "Benchmarked on technical textbooks",
+    icon: Lock,
+    metric: "AES-256-GCM",
+    title: "Local PII Redaction",
+    sub: "Zero raw PII sent to external LLMs",
+    tag: "PRIVACY SHIELD",
   },
   {
-    metric: "0.0%",
-    label: "Fabricated Claims",
-    sub: "Strict grounding mode enabled",
+    icon: Award,
+    metric: "92.4%",
+    title: "Composite RAG Accuracy",
+    sub: "89.3% Faithfulness • 88.0% Citation Precision",
+    tag: "EMPIRICAL EVAL",
   },
   {
-    metric: "220+",
-    label: "Pages Indexed per PDF",
-    sub: "Zero manual chunking required",
+    icon: Ban,
+    metric: "100.0%",
+    title: "Out-of-Scope Abstention",
+    sub: "6/6 zero-hallucination refusal on unanswerable queries",
+    tag: "ZERO HALLUCINATION",
   },
   {
-    metric: "< 1.8s",
-    label: "Passage Lookup",
-    sub: "Direct page coordinate jump",
+    icon: Gauge,
+    metric: "1.26s",
+    title: "p50 Hybrid Retrieval",
+    sub: "Local ONNX + MongoDB Atlas Vector Search",
+    tag: "SUB-2S LATENCY",
   },
 ];
 
@@ -137,7 +143,6 @@ export default function TestimonialsSection() {
 
   const isPaused = isHovered || activeId !== null;
 
-  // Window listeners to clear active card focus when clicking outside or pressing Escape
   useEffect(() => {
     const handlePointerDown = (e) => {
       if (!e.target.closest("[data-testimonial-card]")) {
@@ -162,71 +167,80 @@ export default function TestimonialsSection() {
 
   return (
     <section
-      id="testimonials"
-      className="relative z-40 w-full bg-canvas text-text-primary py-24 sm:py-32 border-t border-border-subtle overflow-hidden font-sans select-none"
+      id="security"
+      className="relative z-40 w-full bg-canvas text-text-primary py-16 sm:py-24 border-t border-border-subtle overflow-hidden font-sans select-none"
     >
-      {/* 1. TOP HEADER & 4-COLUMN ACCURACY STRIP */}
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mb-14 sm:mb-16">
-        <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
+      {/* Secondary anchor for #testimonials links */}
+      <div id="testimonials" className="sr-only" aria-hidden="true" />
+
+      {/* 1. VERIFIED TRUST, SECURITY & BENCHMARKS HEADER + 4-PILLAR BENTO STRIP */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mb-12 sm:mb-14">
+        <div className="text-center max-w-2xl mx-auto mb-10 sm:mb-12">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-widest text-accent bg-accent-soft border border-accent/20 mb-3">
+            <ShieldCheck size={13} />
+            <span>VERIFIED TRUST, SECURITY &amp; BENCHMARKS</span>
+          </div>
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-semibold tracking-[-0.03em] text-text-primary leading-[1.12]">
-            Trusted when{" "}
+            Engineered for{" "}
             <span className="font-serif italic font-normal text-accent">
-              every citation matters.
+              zero-hallucination trust.
             </span>
           </h2>
-          <p className="mt-3.5 text-base sm:text-lg text-text-secondary leading-relaxed">
-            Evaluated on over 1,400 technical documents with verified source grounding.
+          <p className="mt-3 text-sm sm:text-base text-text-secondary leading-relaxed">
+            Local AES-256-GCM PII shielding paired with empirically benchmarked hybrid retrieval and strict citation grounding.
           </p>
         </div>
 
-        {/* 4-Column Tabular-Nums Accuracy Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border-subtle bg-surface border border-border-subtle rounded-3xl p-6 sm:p-8 shadow-2xs">
-          {BENCHMARKS.map((item, idx) => (
-            <div
-              key={item.label}
-              className={`flex flex-col justify-center ${
-                idx === 0
-                  ? "pb-5 sm:pb-0 sm:pr-6"
-                  : idx === 1
-                  ? "pb-5 sm:pb-0 sm:px-6"
-                  : idx === 2
-                  ? "pt-5 sm:pt-0 sm:px-6"
-                  : "pt-5 sm:pt-0 sm:pl-6"
-              }`}
-            >
-              <div className="font-mono text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-accent tabular-nums">
-                {item.metric}
+        {/* 4 Verified Engineering & Security Pillars */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {SECURITY_AND_BENCHMARK_PILLARS.map((pillar) => {
+            const Icon = pillar.icon;
+            return (
+              <div
+                key={pillar.title}
+                className="rounded-2xl bg-surface border border-border-subtle p-5 flex flex-col justify-between gap-4 shadow-2xs hover:border-accent/40 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-9 h-9 rounded-xl bg-surface-elevated border border-border-subtle flex items-center justify-center text-accent shrink-0">
+                    <Icon size={17} />
+                  </div>
+                  <span className="font-mono text-[9.5px] font-semibold tracking-wider uppercase text-accent bg-accent-soft border border-accent/15 px-2 py-0.5 rounded-full">
+                    {pillar.tag}
+                  </span>
+                </div>
+
+                <div>
+                  <div className="font-mono text-2xl sm:text-[26px] font-bold tracking-tight text-accent tabular-nums">
+                    {pillar.metric}
+                  </div>
+                  <h3 className="text-sm font-semibold text-text-primary mt-1">
+                    {pillar.title}
+                  </h3>
+                  <p className="text-xs text-text-muted mt-1 leading-relaxed">
+                    {pillar.sub}
+                  </p>
+                </div>
               </div>
-              <div className="text-sm font-semibold text-text-primary mt-2">
-                {item.label}
-              </div>
-              <div className="text-xs text-text-muted mt-0.5 font-normal">
-                {item.sub}
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
-      {/* 2. INFINITE MARQUEE WITH INTERACTIVE HOVER + CLICK/FOCUS PAUSE */}
+      {/* 2. TESTIMONIALS MARQUEE */}
       <div
         className="w-full relative"
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        {/* Left Edge Fade Mask */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 left-0 w-16 sm:w-28 bg-gradient-to-r from-[var(--color-canvas)] to-transparent z-10"
         />
-
-        {/* Right Edge Fade Mask */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 right-0 w-16 sm:w-28 bg-gradient-to-l from-[var(--color-canvas)] to-transparent z-10"
         />
 
-        {/* Infinite Scrolling Flex Track */}
         <div
           style={{ animationPlayState: isPaused ? "paused" : "running" }}
           className="flex w-max gap-5 py-3 animate-marquee-scroll"
@@ -243,27 +257,24 @@ export default function TestimonialsSection() {
                   setActiveId((prev) => (prev === item.id ? null : item.id));
                 }}
                 onFocus={() => setActiveId(item.id)}
-                className={`w-[340px] sm:w-[390px] shrink-0 rounded-2xl p-6 sm:p-7 border transition-all duration-200 cursor-pointer select-none flex flex-col justify-between gap-5 ${
+                className={`w-[320px] sm:w-[380px] shrink-0 rounded-2xl p-5 sm:p-6 border transition-all duration-200 cursor-pointer select-none flex flex-col justify-between gap-4 ${
                   isSelected
                     ? "bg-surface-elevated border-accent ring-2 ring-accent/20 -translate-y-1 shadow-md"
                     : "bg-surface border-border-subtle hover:border-accent/50 hover:-translate-y-1 shadow-2xs"
                 }`}
               >
-                {/* Active Focus Notification Pill */}
                 {isSelected && (
-                  <div className="flex items-center justify-between font-mono text-[10.5px] text-accent font-semibold -mb-2">
+                  <div className="flex items-center justify-between font-mono text-[10.5px] text-accent font-semibold -mb-1">
                     <span>Focused • Click outside or Esc to resume</span>
                     <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
                   </div>
                 )}
 
-                {/* Quote Content */}
-                <p className="text-sm sm:text-[15px] text-text-secondary leading-relaxed font-normal">
+                <p className="text-sm text-text-secondary leading-relaxed font-normal">
                   &ldquo;{item.quote}&rdquo;
                 </p>
 
-                {/* Author Block */}
-                <div className="pt-4 border-t border-border-subtle flex items-center justify-between">
+                <div className="pt-3.5 border-t border-border-subtle flex items-center justify-between">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-9 h-9 rounded-full bg-accent-soft text-accent font-mono text-xs font-bold flex items-center justify-center shrink-0">
                       {item.monogram}

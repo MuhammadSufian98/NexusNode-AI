@@ -106,7 +106,7 @@ const publicUser = (user) => {
     avatarUrl: sanitized.avatarUrl || "",
     clearance: sanitized.clearance || "Lvl 4",
     nodesCount: Number(sanitized.nodesCount || 0),
-    showTutorial: sanitized.showTutorial ?? true,
+    showTutorial: sanitized.showTutorial === true,
     personalization: {
       role: p.role || "",
       customRole: p.customRole || "",
@@ -490,6 +490,7 @@ export const register = async (req, res) => {
       full_name,
       pwd_hash,
       isVerified: true,
+      showTutorial: true,
       personalization,
       planTier: sysConfig.planTier,
       limits: { ...sysConfig.limits },
@@ -633,7 +634,10 @@ export const updateTutorialFlag = async (req, res) => {
       return res.status(404).json({ message: "User not found" });
     }
 
-    return res.status(200).json({ showTutorial: updatedUser.showTutorial });
+    return res.status(200).json({
+      showTutorial: updatedUser.showTutorial === true,
+      user: publicUser(updatedUser),
+    });
   } catch (error) {
     logger.error("auth_tutorial_update_failed", { error: error.message });
     return res.status(500).json({ message: "Failed to update tutorial preference" });

@@ -12,6 +12,7 @@ import { User, Settings, LogOut } from "lucide-react";
 export function ProfileAccountMenu({
   isOpen,
   onClose,
+  triggerRef = null,
   user,
   onNavigate,
   onLogout,
@@ -28,7 +29,11 @@ export function ProfileAccountMenu({
     };
 
     const handleClickOutside = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(e.target) &&
+        (!triggerRef?.current || !triggerRef.current.contains(e.target))
+      ) {
         onClose();
       }
     };
@@ -40,7 +45,7 @@ export function ProfileAccountMenu({
       window.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("mousedown", handleClickOutside);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   const userName = user?.full_name || user?.name || user?.email?.split("@")[0] || "Researcher";
   const userEmail = user?.email || "researcher@nexusnode.ai";

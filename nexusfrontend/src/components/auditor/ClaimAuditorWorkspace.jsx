@@ -233,8 +233,11 @@ function buildAnnotatedSegments(draftText, claims) {
   return segments;
 }
 
+const EMPTY_ARRAY = [];
+
 export default function ClaimAuditorWorkspace() {
-  const documents = useDocumentStore((state) => state.documents) || [];
+  const rawDocuments = useDocumentStore((state) => state.documents);
+  const documents = rawDocuments || EMPTY_ARRAY;
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const pendingAuditPayload = useUiStore((state) => state.pendingAuditPayload);
   const clearPendingAuditPayload = useUiStore(
@@ -350,23 +353,27 @@ export default function ClaimAuditorWorkspace() {
     const { text, documentIds, autoRun } = pendingAuditPayload;
     clearPendingAuditPayload();
 
-    setDraftText(String(text).slice(0, 4000));
-    if (Array.isArray(documentIds) && documentIds.length > 0) {
-      const validSet = new Set(allReadyIds);
-      const validIds = documentIds.map(String).filter((id) => validSet.has(id));
-      if (validIds.length > 0 && validIds.length < allReadyIds.length) {
-        setScopeMode("specific");
-        setSelectedDocIds(validIds);
-      } else {
-        setScopeMode("all");
-        setSelectedDocIds([]);
+    const timerId = setTimeout(() => {
+      setDraftText(String(text).slice(0, 4000));
+      if (Array.isArray(documentIds) && documentIds.length > 0) {
+        const validSet = new Set(allReadyIds);
+        const validIds = documentIds.map(String).filter((id) => validSet.has(id));
+        if (validIds.length > 0 && validIds.length < allReadyIds.length) {
+          setScopeMode("specific");
+          setSelectedDocIds(validIds);
+        } else {
+          setScopeMode("all");
+          setSelectedDocIds([]);
+        }
+        if (autoRun) {
+          runAudit(text, validIds.length > 0 ? validIds : allReadyIds);
+        }
+      } else if (autoRun) {
+        runAudit(text);
       }
-      if (autoRun) {
-        runAudit(text, validIds.length > 0 ? validIds : allReadyIds);
-      }
-    } else if (autoRun) {
-      runAudit(text);
-    }
+    }, 0);
+
+    return () => clearTimeout(timerId);
   }, [pendingAuditPayload, clearPendingAuditPayload, allReadyIds, runAudit]);
 
   const handleRunLiveDemo = () => {

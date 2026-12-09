@@ -51,6 +51,9 @@ const clearSessionMarker = () => {
       ? "; Secure"
       : "";
   document.cookie = `nn_session=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  document.cookie = `token=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  document.cookie = `jwt=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  document.cookie = `auth_token=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
 };
 
 export const DEFAULT_QUOTA = {
@@ -228,6 +231,48 @@ export function sanitizeUser(rawUser) {
   return safeUser;
 }
 
+const TUTORIAL_DISMISSED_PREFIX = "nn_tutorial_dismissed_v1_";
+
+const getTutorialStorageKey = (user) => {
+  const id = user?.id || user?._id || user?.email;
+  return id ? `${TUTORIAL_DISMISSED_PREFIX}${String(id)}` : null;
+};
+
+const isTutorialDismissedLocally = (user) => {
+  if (typeof window === "undefined") return false;
+  try {
+    const key = getTutorialStorageKey(user);
+    return key ? localStorage.getItem(key) === "1" : false;
+  } catch {
+    return false;
+  }
+};
+
+const setTutorialDismissedLocally = (user, dismissed) => {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getTutorialStorageKey(user);
+    if (!key) return;
+    if (dismissed) {
+      localStorage.setItem(key, "1");
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const applyLocalTutorialOverride = (user) => {
+  if (!user || typeof user !== "object") return user;
+  if (isTutorialDismissedLocally(user)) {
+    return { ...user, showTutorial: false };
+  }
+  return user;
+};
+
+let inFlightFetchMe = null;
+
 export const useAuth = create((set, get) => ({
   hydrated: false,
 
@@ -370,15 +415,17 @@ export const useAuth = create((set, get) => ({
         localStorage.setItem("token", token);
       }
 
-      const loginUserObj = loginPayload?.user || null;
+      const loginUserObj = sanitizeUser(
+        loginPayload?.user || loginPayload?.data?.user
+      );
       const quota = normalizeQuotaFromUser(loginUserObj, get().quota);
       const user = loginUserObj
-        ? {
+        ? applyLocalTutorialOverride({
             ...loginUserObj,
             personalization:
               loginUserObj.personalization || personalizationPayload,
             quota,
-          }
+          })
         : null;
 
       set({
@@ -450,9 +497,9 @@ export const useAuth = create((set, get) => ({
         localStorage.setItem("token", token);
       }
 
-      const rawUser = sanitizeUser(payload?.user);
+      const rawUser = sanitizeUser(payload?.user || payload?.data?.user);
       const quota = normalizeQuotaFromUser(rawUser, get().quota);
-      const user = rawUser ? { ...rawUser, quota } : null;
+      const user = rawUser ? applyLocalTutorialOverride({ ...rawUser, quota }) : null;
 
       set({
         user,
@@ -475,56 +522,68 @@ export const useAuth = create((set, get) => ({
   },
 
   fetchMe: async () => {
-    set({ loading: true, error: "" });
-    try {
-      const rawUser = sanitizeUser(await getCurrentUser());
-      const quota = normalizeQuotaFromUser(rawUser, get().quota);
-      const user = rawUser ? { ...rawUser, quota } : null;
+    if (inFlightFetchMe) return inFlightFetchMe;
 
-      set({
-        user,
-        quota,
-        isAuthenticated: true,
-        authChecked: true,
-        hydrated: true,
-        serverOffline: false,
-        loading: false,
-      });
-      setSessionMarker();
-      return user;
-    } catch (err) {
-      const isNetworkOffline =
-        !err?.response &&
-        (err?.code === "ERR_NETWORK" ||
-          err?.code === "ECONNABORTED" ||
-          err?.message === "Network Error" ||
-          /network|failed to fetch|connection refused|timeout/i.test(err?.message || ""));
+    inFlightFetchMe = (async () => {
+      set({ loading: true, error: "" });
+      try {
+        const mePayload = await getCurrentUser();
+        const extractedUser =
+          mePayload?.user || mePayload?.data?.user || mePayload?.data || mePayload;
+        const rawUser = sanitizeUser(extractedUser);
+        const quota = normalizeQuotaFromUser(rawUser, get().quota);
+        const user = rawUser ? applyLocalTutorialOverride({ ...rawUser, quota }) : null;
 
-      if (isNetworkOffline) {
         set({
+          user,
+          quota,
+          isAuthenticated: true,
           authChecked: true,
           hydrated: true,
-          serverOffline: true,
+          serverOffline: false,
           loading: false,
         });
-        return null;
-      }
+        setSessionMarker();
+        return user;
+      } catch (err) {
+        const isNetworkOffline =
+          !err?.response &&
+          (err?.code === "ERR_NETWORK" ||
+            err?.code === "ECONNABORTED" ||
+            err?.message === "Network Error" ||
+            /network|failed to fetch|connection refused|timeout/i.test(err?.message || ""));
 
-      set({
-        user: null,
-        quota: DEFAULT_QUOTA,
-        isAuthenticated: false,
-        authChecked: true,
-        hydrated: true,
-        serverOffline: false,
-        loading: false,
-      });
-      clearSessionMarker();
-      return null;
-    }
+        if (isNetworkOffline) {
+          set({
+            authChecked: true,
+            hydrated: true,
+            serverOffline: true,
+            loading: false,
+          });
+          return null;
+        }
+
+        set({
+          user: null,
+          quota: DEFAULT_QUOTA,
+          isAuthenticated: false,
+          authChecked: true,
+          hydrated: true,
+          serverOffline: false,
+          loading: false,
+        });
+        clearSessionMarker();
+        return null;
+      } finally {
+        inFlightFetchMe = null;
+      }
+    })();
+
+    return inFlightFetchMe;
   },
 
   hydrateSession: async () => {
+    if (inFlightFetchMe) return inFlightFetchMe;
     if (get().hydrated && get().authChecked && !get().serverOffline) return get().user;
     if (get().hydrated && !get().serverOffline) return get().user;
     return get().fetchMe();
@@ -544,19 +603,34 @@ export const useAuth = create((set, get) => ({
     }),
 
   logout: async () => {
-    set({ loading: true, error: "" });
-    try {
-      await logoutUser();
-    } catch {
-      // Even if backend logout fails, force local auth reset.
-    }
-
     if (typeof window !== "undefined") {
-      localStorage.removeItem("token");
-      localStorage.removeItem("jwt");
-      localStorage.removeItem("authToken");
-      localStorage.removeItem("nexus_companion_prefs_v1");
+      try {
+        localStorage.removeItem("token");
+        localStorage.removeItem("jwt");
+        localStorage.removeItem("authToken");
+        localStorage.removeItem("nexus_companion_prefs_v1");
+      } catch {
+        // ignore storage errors
+      }
     }
+    clearSessionMarker();
+
+    set({
+      user: null,
+      quota: DEFAULT_QUOTA,
+      isAuthenticated: false,
+      authChecked: true,
+      hydrated: true,
+      loginForm: { ...defaultLoginForm },
+      signupForm: { ...defaultSignupForm },
+      personalizationForm: { ...defaultPersonalization },
+      verificationCode: [...defaultOtp],
+      signupStep: "register",
+      loginShowPass: false,
+      signupShowPass: false,
+      loading: false,
+      error: "",
+    });
 
     // Stop active document polling and purge cached documents, chats, & PDF binaries
     import("@/store/useDocumentStore")
@@ -586,27 +660,22 @@ export const useAuth = create((set, get) => ({
       .then(({ clearPdfBlobCache }) => clearPdfBlobCache())
       .catch(() => {});
 
-    set({
-      user: null,
-      quota: DEFAULT_QUOTA,
-      isAuthenticated: false,
-      authChecked: true,
-      hydrated: true,
-      loginForm: { ...defaultLoginForm },
-      signupForm: { ...defaultSignupForm },
-      personalizationForm: { ...defaultPersonalization },
-      verificationCode: [...defaultOtp],
-      signupStep: "register",
-      loginShowPass: false,
-      signupShowPass: false,
-      loading: false,
-      error: "",
-    });
-    clearSessionMarker();
+    try {
+      await Promise.race([
+        logoutUser(),
+        new Promise((resolve) => setTimeout(resolve, 2000)),
+      ]);
+    } catch {
+      // Even if backend logout fails, local auth state & cookies are already cleared.
+    }
   },
 
   setShowTutorial: async (showTutorial) => {
     const val = Boolean(showTutorial);
+    const currentUser = get().user;
+    if (currentUser) {
+      setTutorialDismissedLocally(currentUser, !val);
+    }
     set((state) => ({
       user: state.user ? { ...state.user, showTutorial: val } : state.user,
     }));

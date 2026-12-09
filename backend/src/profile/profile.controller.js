@@ -56,7 +56,7 @@ const publicUser = (user, stats = {}) => {
     avatarUrl: clean.avatarUrl || "",
     clearance: clean.clearance || "Lvl 4",
     nodesCount: Number(clean.nodesCount || 0),
-    showTutorial: clean.showTutorial ?? true,
+    showTutorial: clean.showTutorial === true,
     bio: clean.bio || "",
     roleTitle: clean.roleTitle || "",
     organization: clean.organization || "",

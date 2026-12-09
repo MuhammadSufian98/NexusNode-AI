@@ -8,7 +8,6 @@ import {
   Menu,
   X,
   ChevronDown,
-  Bell,
   User,
   LogOut,
   Loader2,
@@ -87,8 +86,6 @@ export default function Dashboard() {
   const uploadProgress = useDocumentStore((state) => state.uploadProgress);
   const fetchDocuments = useDocumentStore((state) => state.fetchDocuments);
   const handleFileUpload = useDocumentStore((state) => state.handleFileUpload);
-  const documents = useDocumentStore((state) => state.documents) || [];
-  const selectDocument = useDocumentStore((state) => state.selectDocument);
   const openCitationPreview = useUiStore((state) => state.openCitationPreview);
   const [isTourOpen, setIsTourOpen] = useState(false);
 
@@ -97,13 +94,13 @@ export default function Dashboard() {
     logout,
     hydrateSession,
     fetchMe,
+    setShowTutorial,
     isAuthenticated,
     authChecked,
     loading: authLoading,
     serverOffline,
   } = useAuth();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
-  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
   const [isPersonalizationModalOpen, setIsPersonalizationModalOpen] = useState(false);
   const [nudgeDismissedLocally, setNudgeDismissedLocally] = useState(() => {
@@ -134,9 +131,10 @@ export default function Dashboard() {
   };
 
   const menuRef = useRef(null);
-  const notifRef = useRef(null);
   const globalFileInputRef = useRef(null);
   const hasAutoTriggeredRef = useRef(false);
+  const hasDismissedTourRef = useRef(false);
+  const hasRedirectedRef = useRef(false);
 
   // Synchronize URL search params (?page=...) on mount & browser back/forward navigation
   useEffect(() => {
@@ -159,7 +157,6 @@ export default function Dashboard() {
       }
       if (e.key === "Escape") {
         setIsQuickSwitcherOpen(false);
-        setIsNotificationsOpen(false);
         setIsUserMenuOpen(false);
       }
     };
@@ -172,9 +169,6 @@ export default function Dashboard() {
     const handleClickOutside = (event) => {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
         setIsUserMenuOpen(false);
-      }
-      if (notifRef.current && !notifRef.current.contains(event.target)) {
-        setIsNotificationsOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -194,8 +188,11 @@ export default function Dashboard() {
 
   // Auth routing guard (skip redirect when backend is offline so user can retry)
   useEffect(() => {
-    if (authChecked && !isAuthenticated && !serverOffline) {
+    if (authChecked && !isAuthenticated && !serverOffline && !hasRedirectedRef.current) {
+      hasRedirectedRef.current = true;
       router.replace("/auth/login");
+    } else if (isAuthenticated) {
+      hasRedirectedRef.current = false;
     }
   }, [authChecked, isAuthenticated, serverOffline, router]);
 
@@ -206,15 +203,20 @@ export default function Dashboard() {
     return () => window.removeEventListener("nexus:start-tour", handleReplay);
   }, []);
 
-  // Strict backend showTutorial auto-launch: only once per mount when user.showTutorial === true
+  // Strict backend showTutorial auto-launch: only once when user.showTutorial === true
+  const shouldShowTutorial = user?.showTutorial === true;
   useEffect(() => {
-    if (!authChecked || authLoading || !isAuthenticated || !user) return;
-    if (user.showTutorial === true && !hasAutoTriggeredRef.current) {
+    if (!authChecked || authLoading || !isAuthenticated || !shouldShowTutorial) return;
+    if (hasAutoTriggeredRef.current || hasDismissedTourRef.current) return;
+
+    const timerId = setTimeout(() => {
       hasAutoTriggeredRef.current = true;
-      const timerId = setTimeout(() => setIsTourOpen(true), 350);
-      return () => clearTimeout(timerId);
-    }
-  }, [authChecked, authLoading, isAuthenticated, user]);
+      hasDismissedTourRef.current = true;
+      setShowTutorial(false);
+      setIsTourOpen(true);
+    }, 350);
+    return () => clearTimeout(timerId);
+  }, [authChecked, authLoading, isAuthenticated, shouldShowTutorial, setShowTutorial]);
 
   const sectionMeta = useMemo(() => {
     switch (activeSection) {
@@ -267,11 +269,20 @@ export default function Dashboard() {
 
   const handleSignOut = async () => {
     await logout();
-    router.push("/auth/login");
+    if (typeof window !== "undefined") {
+      window.location.replace("/auth/login");
+    } else {
+      router.replace("/auth/login");
+    }
   };
 
   const handleStartTour = useCallback(() => {
     setIsTourOpen(true);
+  }, []);
+
+  const handleCloseTour = useCallback(() => {
+    hasDismissedTourRef.current = true;
+    setIsTourOpen(false);
   }, []);
 
   if (!authChecked) {
@@ -429,57 +440,15 @@ export default function Dashboard() {
             {/* Theme & Color Preset Switcher */}
             <ThemeToggle compact />
 
-            {/* Notifications Bell Button & Popover */}
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                onClick={() => setIsNotificationsOpen(!isNotificationsOpen)}
-                className="w-9 h-9 rounded-lg border border-border-subtle bg-surface hover:bg-surface-elevated flex items-center justify-center text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-                aria-label="Notifications"
-                aria-expanded={isNotificationsOpen}
-              >
-                <Bell size={15} />
-              </button>
-
-              <AnimatePresence>
-                {isNotificationsOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 6, scale: 0.98 }}
-                    transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-                    className="absolute right-0 mt-2 w-80 rounded-xl bg-surface border border-border-subtle p-4 shadow-xl z-50 flex flex-col gap-3"
-                  >
-                    <div className="flex items-center justify-between pb-2 border-b border-border-subtle">
-                      <span className="text-xs font-semibold text-text-primary">
-                        Notifications
-                      </span>
-                      <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-accent-soft text-accent">
-                        All caught up
-                      </span>
-                    </div>
-
-                    <div className="py-6 flex flex-col items-center justify-center text-center gap-2">
-                      <div className="w-10 h-10 rounded-lg bg-surface-elevated border border-border-subtle flex items-center justify-center text-text-muted">
-                        <Bell size={18} />
-                      </div>
-                      <p className="text-xs font-medium text-text-primary mt-1">
-                        No new notifications
-                      </p>
-                      <p className="text-[11px] text-text-muted max-w-[210px] leading-relaxed">
-                        Document indexing alerts and system updates will appear here.
-                      </p>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
-
             {/* User Profile Pill */}
             <div className="relative" ref={menuRef}>
               <button
                 type="button"
-                onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsUserMenuOpen((prev) => !prev);
+                }}
                 className="flex items-center gap-2 h-9 px-2 rounded-lg border border-border-subtle bg-surface hover:bg-surface-elevated text-text-primary transition-colors cursor-pointer"
                 aria-label="User Profile"
                 aria-expanded={isUserMenuOpen}
@@ -799,7 +768,7 @@ export default function Dashboard() {
       <BlobCompanion />
       <GuidedTourOverlay
         isOpen={isTourOpen}
-        onClose={() => setIsTourOpen(false)}
+        onClose={handleCloseTour}
       />
       </div>
     </WorkspaceErrorBoundary>

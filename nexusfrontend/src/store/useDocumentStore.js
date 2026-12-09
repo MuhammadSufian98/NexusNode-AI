@@ -37,6 +37,22 @@ const extractServerUploadError = (error) =>
 
 const LOCAL_GROUPS_KEY = "nn_doc_groups_v1";
 
+const extractArrayPayload = (payload, keys = []) => {
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== "object") return [];
+  for (const key of keys) {
+    if (Array.isArray(payload[key])) return payload[key];
+  }
+  if (Array.isArray(payload.data)) return payload.data;
+  if (payload.data && typeof payload.data === "object") {
+    for (const key of keys) {
+      if (Array.isArray(payload.data[key])) return payload.data[key];
+    }
+    if (Array.isArray(payload.data.data)) return payload.data.data;
+  }
+  return [];
+};
+
 const readLocalGroups = () => {
   if (typeof window === "undefined") return [];
   try {
@@ -155,7 +171,7 @@ export const useDocumentStore = create((set, get) => ({
     try {
       if (!options.silent) set({ isLoading: true });
       const data = await documentsApi.fetchDocuments();
-      const docsArray = Array.isArray(data) ? data : data.documents || [];
+      const docsArray = extractArrayPayload(data, ["documents", "items", "results"]);
       const mapped = docsArray.map((doc) => formatDocument(doc));
 
       set((state) => {
@@ -426,7 +442,7 @@ export const useDocumentStore = create((set, get) => ({
     set({ isLoadingGroups: true });
     try {
       const res = await documentsApi.fetchDocumentGroups();
-      const rawGroups = Array.isArray(res) ? res : res?.groups || [];
+      const rawGroups = extractArrayPayload(res, ["groups", "documentGroups", "items"]);
       const normalized = rawGroups.map(normalizeGroup).filter(Boolean);
       writeLocalGroups(normalized);
       set({ documentGroups: normalized, isLoadingGroups: false });

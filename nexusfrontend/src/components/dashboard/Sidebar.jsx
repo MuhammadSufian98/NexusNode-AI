@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import {
@@ -13,7 +13,6 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  ShieldCheck,
 } from "lucide-react";
 import { useDocumentStore, useAuth } from "@/store";
 import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
@@ -21,7 +20,6 @@ import { ProfileAccountMenu } from "@/components/ui/ProfileAccountMenu";
 const sidebarItems = [
   { key: "overview", icon: LayoutDashboard, label: "Overview" },
   { key: "chat", icon: MessageSquare, label: "AI Chat" },
-  { key: "auditor", icon: ShieldCheck, label: "Claim Auditor" },
   { key: "documents", icon: FileText, label: "My Documents" },
   { key: "settings", icon: Settings, label: "Settings" },
 ];
@@ -31,6 +29,8 @@ export const smoothLayoutTransition = {
   stiffness: 340,
   damping: 32,
 };
+
+const EMPTY_ARRAY = [];
 
 function SidebarBody({
   activeSection,
@@ -42,7 +42,9 @@ function SidebarBody({
 }) {
   const { user } = useAuth();
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const documents = useDocumentStore((state) => state.documents) || [];
+  const profileTriggerRef = useRef(null);
+  const rawDocuments = useDocumentStore((state) => state.documents);
+  const documents = rawDocuments || EMPTY_ARRAY;
   const readyDocCount = documents.filter(
     (d) => d.status === "ready" || d.status === "completed" || !d.status
   ).length;
@@ -58,7 +60,7 @@ function SidebarBody({
   const isCollapsed = !sidebarOpen && !isMobile;
 
   return (
-    <div className="relative h-full w-full flex flex-col justify-between overflow-hidden bg-sidebar">
+    <div className="relative h-full w-full flex flex-col justify-between bg-sidebar rounded-2xl">
       {/* TOP SECTION: PINNED FIXED-HEIGHT HEADER ROW (h-14) */}
       <div className="h-14 shrink-0 px-2.5 border-b border-border-subtle flex items-center">
         <div className="flex items-center justify-between gap-2 w-full min-w-0">
@@ -210,10 +212,11 @@ function SidebarBody({
       </nav>
 
       {/* BOTTOM SECTION: UNIFIED ACCOUNT BAR */}
-      <div className="mt-auto shrink-0 p-2.5 border-t border-border-subtle relative">
+      <div className="mt-auto shrink-0 p-2.5 border-t border-border-subtle relative z-50">
         <ProfileAccountMenu
           isOpen={isProfileMenuOpen}
           onClose={() => setIsProfileMenuOpen(false)}
+          triggerRef={profileTriggerRef}
           user={user}
           onNavigate={(page) => {
             setIsProfileMenuOpen(false);
@@ -230,10 +233,16 @@ function SidebarBody({
         {sidebarOpen || isMobile ? (
           <div className="rounded-xl p-1 bg-surface border border-border-subtle flex items-center justify-between gap-1">
             <button
+              ref={profileTriggerRef}
               type="button"
-              onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsProfileMenuOpen((prev) => !prev);
+              }}
               className="flex items-center gap-2.5 min-w-0 flex-1 text-left rounded-lg p-1.5 hover:bg-surface-elevated transition-colors cursor-pointer min-h-[44px] lg:min-h-0"
               aria-label="User Account"
+              aria-expanded={isProfileMenuOpen}
             >
               <div className="w-7 h-7 rounded-full bg-accent-soft text-[#D95D39] border border-[#D95D39]/20 flex items-center justify-center relative overflow-hidden shrink-0">
                 {user?.avatarUrl || user?.avatar ? (
@@ -273,10 +282,16 @@ function SidebarBody({
         ) : (
           <div className="flex flex-col items-center gap-2">
             <button
+              ref={profileTriggerRef}
               type="button"
-              onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsProfileMenuOpen((prev) => !prev);
+              }}
               className="w-8 h-8 rounded-full bg-accent-soft text-[#D95D39] border border-[#D95D39]/20 flex items-center justify-center relative overflow-hidden hover:opacity-90 cursor-pointer"
               title={user?.full_name || "Profile & Settings"}
+              aria-expanded={isProfileMenuOpen}
             >
               {user?.avatarUrl || user?.avatar ? (
                 <Image
@@ -323,9 +338,9 @@ export default function Sidebar({
         animate={{ width: sidebarOpen ? 264 : 72 }}
         transition={smoothLayoutTransition}
         style={{ willChange: "width" }}
-        className="hidden lg:flex relative h-full shrink-0 rounded-2xl border border-border-subtle bg-sidebar shadow-xs select-none"
+        className="hidden lg:flex relative z-40 h-full shrink-0 rounded-2xl border border-border-subtle bg-sidebar shadow-xs select-none"
       >
-        <div className="h-full w-full rounded-2xl overflow-hidden">
+        <div className="h-full w-full rounded-2xl">
           <SidebarBody
             activeSection={activeSection}
             sidebarOpen={sidebarOpen}
@@ -368,7 +383,7 @@ export default function Sidebar({
               transition={smoothLayoutTransition}
               className="relative z-10 w-[272px] max-w-[85vw] h-full p-2.5"
             >
-              <div className="h-full w-full rounded-2xl border border-border-subtle bg-sidebar shadow-2xl overflow-hidden">
+              <div className="h-full w-full rounded-2xl border border-border-subtle bg-sidebar shadow-2xl">
                 <SidebarBody
                   activeSection={activeSection}
                   sidebarOpen

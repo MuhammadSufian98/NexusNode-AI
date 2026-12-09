@@ -857,10 +857,18 @@ function computeTourBubbleCoords(orbX, orbY, size, targetRect) {
           bottom: bounds.maxY,
         }}
         onPointerDown={(e) => {
+          if (e.target?.closest?.('[data-bubble-dismiss="true"]')) {
+            e.stopPropagation();
+            return;
+          }
           pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
         }}
         onPointerUp={(e) => {
           if (isTourLocked) return;
+          if (e.target?.closest?.('[data-bubble-dismiss="true"]')) {
+            e.stopPropagation();
+            return;
+          }
           const dist = Math.hypot(
             e.clientX - pointerDownPosRef.current.x,
             e.clientY - pointerDownPosRef.current.y
@@ -967,7 +975,31 @@ function computeTourBubbleCoords(orbX, orbY, size, targetRect) {
                 </p>
                 <button
                   type="button"
-                  onClick={() => setBubble(null)}
+                  data-bubble-dismiss="true"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                  }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    isDraggingRef.current = false;
+                    clearTimeout(bubbleTimeoutRef.current);
+                    setBubble(null);
+                    if (
+                      orbRef.current &&
+                      typeof e.nativeEvent?.pointerId === "number" &&
+                      orbRef.current.hasPointerCapture?.(e.nativeEvent.pointerId)
+                    ) {
+                      orbRef.current.releasePointerCapture(e.nativeEvent.pointerId);
+                    }
+                    e.currentTarget?.blur?.();
+                  }}
                   className="p-0.5 text-[#8C857B] hover:text-[#1C1917] cursor-pointer shrink-0"
                   aria-label="Dismiss message"
                 >

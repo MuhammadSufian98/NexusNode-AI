@@ -1,7 +1,9 @@
 import { createRequire } from "module";
 import fs from "fs/promises";
+import { createReadStream } from "fs";
 import path from "path";
 import { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import mongoose from "mongoose";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import { GoogleGenerativeAI } from "@google/generative-ai";
@@ -1144,6 +1146,166 @@ const setCachedPdfBuffer = (cacheKey, buffer) => {
   bufferCache.set(cacheKey, { buffer, timestamp: Date.now() });
 };
 
+const HEADER_TIMEOUT_MS = 15000;
+
+const isClientAbortError = (err) => {
+  if (!err) return false;
+  const code = err.code || err.cause?.code;
+  const name = err.name || err.cause?.name;
+  return (
+    name === "AbortError" ||
+    code === "ERR_STREAM_PREMATURE_CLOSE" ||
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ERR_CANCELED"
+  );
+};
+
+const parseByteRange = (rangeHeader, totalSize) => {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+  if (!match) return { valid: false };
+
+  const [, startStr, endStr] = match;
+  if (startStr === "" && endStr === "") return { valid: false };
+
+  let start;
+  let end;
+
+  if (startStr === "") {
+    const suffixLength = Number.parseInt(endStr, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) return { valid: false };
+    start = Math.max(0, totalSize - suffixLength);
+    end = totalSize - 1;
+  } else {
+    start = Number.parseInt(startStr, 10);
+    end = endStr !== "" ? Number.parseInt(endStr, 10) : totalSize - 1;
+  }
+
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    start < 0 ||
+    start >= totalSize ||
+    end < start
+  ) {
+    return { valid: false };
+  }
+
+  return { valid: true, start, end: Math.min(end, totalSize - 1) };
+};
+
+const resolveLocalPdfFile = async (document) => {
+  const candidates = [];
+  if (typeof document.localPath === "string" && document.localPath.trim()) {
+    candidates.push(path.resolve(document.localPath.trim()));
+  }
+  candidates.push(getLocalPdfPath(document._id));
+  if (typeof document.pdfUrl === "string" && document.pdfUrl.startsWith("/local-pdf/")) {
+    candidates.push(path.join(LOCAL_PDF_DIR, path.basename(document.pdfUrl)));
+  }
+  candidates.push(path.resolve(process.cwd(), "uploads", `${String(document._id)}.pdf`));
+
+  for (const candidate of new Set(candidates)) {
+    try {
+      const stat = await fs.stat(candidate);
+      if (stat.isFile() && stat.size > 0) {
+        return { filePath: candidate, size: stat.size };
+      }
+    } catch {
+      // Try next local candidate
+    }
+  }
+  return null;
+};
+
+const buildCloudinaryStreamUrls = (document) => {
+  const urls = [];
+  if (typeof document.pdfUrl === "string" && /^https?:\/\//i.test(document.pdfUrl)) {
+    urls.push(document.pdfUrl);
+  }
+
+  let publicId = document.cloudinaryPublicId || document.publicId;
+  if (!publicId && typeof document.pdfUrl === "string") {
+    const match = document.pdfUrl.match(/\/upload\/(?:v\d+\/)?([^\?]+)/);
+    if (match && match[1]) {
+      publicId = decodeURIComponent(match[1]);
+    }
+  }
+
+  if (publicId) {
+    const primaryResourceType = document.resourceType || "raw";
+    urls.push(
+      cloudinary.url(publicId, {
+        resource_type: primaryResourceType,
+        secure: true,
+        sign_url: true,
+      })
+    );
+    urls.push(
+      cloudinary.utils.private_download_url(publicId, "pdf", {
+        resource_type: primaryResourceType,
+        type: "upload",
+        attachment: false,
+        expires_at: Math.floor(Date.now() / 1000) + 7200,
+      })
+    );
+    if (primaryResourceType !== "image") {
+      urls.push(
+        cloudinary.url(publicId, {
+          resource_type: "image",
+          secure: true,
+          sign_url: true,
+        })
+      );
+    }
+  }
+
+  return [...new Set(urls.filter(Boolean))];
+};
+
+const fetchUpstreamWithHeaderTimeout = async (url, rangeHeader, res) => {
+  const controller = new AbortController();
+  const onClientClose = () => {
+    if (!res.writableFinished) {
+      controller.abort(new Error("Client closed connection"));
+    }
+  };
+  res.once("close", onClientClose);
+
+  const headerTimer = setTimeout(() => {
+    controller.abort(new Error(`Upstream response headers timed out after ${HEADER_TIMEOUT_MS}ms`));
+  }, HEADER_TIMEOUT_MS);
+
+  try {
+    const headers = {};
+    if (rangeHeader && typeof rangeHeader === "string") {
+      headers.Range = rangeHeader;
+    }
+    return await fetch(url, {
+      redirect: "follow",
+      headers,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(headerTimer);
+    res.off("close", onClientClose);
+  }
+};
+
+const setCommonPdfHeaders = (res, document, etag) => {
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader(
+    "Content-Disposition",
+    `inline; filename="${encodeURIComponent(document.name || document.fileName || "document.pdf")}"`
+  );
+  res.setHeader("Accept-Ranges", "bytes");
+  res.setHeader("Cache-Control", "private, max-age=3600");
+  if (etag) {
+    res.setHeader("ETag", etag);
+  }
+  res.setHeader("X-Content-Type-Options", "nosniff");
+};
+
 export const streamDocumentPdf = async (req, res) => {
   try {
     const { id } = req.params;
@@ -1183,75 +1345,150 @@ export const streamDocumentPdf = async (req, res) => {
     }
 
     const cacheKey = String(document._id || id);
-    const { pdfBuffer, errorStatus, errorMessage } = await loadDocumentPdfBuffer(document);
-    if (!pdfBuffer) {
-      return res.status(errorStatus || 502).json({
-        message: errorMessage || "Failed to fetch document PDF",
-      });
-    }
-
-    const totalSize = pdfBuffer.length;
-    const etag = `"${cacheKey}-${totalSize}"`;
-
-    // Strict inline headers that satisfy browser CORS, pdf.js Range streaming, and disarm IDM
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="${encodeURIComponent(document.name || document.fileName || "document.pdf")}"`);
-    res.setHeader("Accept-Ranges", "bytes");
-    res.setHeader("Cache-Control", "private, max-age=3600");
-    res.setHeader("ETag", etag);
-    res.setHeader("X-Content-Type-Options", "nosniff");
-
     const rangeHeader = req.headers.range;
-    if (rangeHeader && typeof rangeHeader === "string" && totalSize > 0) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
-      if (!match) {
-        res.setHeader("Content-Range", `bytes */${totalSize}`);
-        return res.status(416).end();
-      }
 
-      const [, startStr, endStr] = match;
-      let start;
-      let end;
+    // 1. Fast path: serve from in-memory LRU cache if already present
+    const cachedBuffer = getCachedPdfBuffer(cacheKey);
+    if (cachedBuffer) {
+      const totalSize = cachedBuffer.length;
+      setCommonPdfHeaders(res, document, `"${cacheKey}-${totalSize}"`);
 
-      if (startStr === "" && endStr === "") {
-        res.setHeader("Content-Range", `bytes */${totalSize}`);
-        return res.status(416).end();
-      } else if (startStr === "") {
-        // Suffix byte range: bytes=-<suffixLength>
-        const suffixLength = Number.parseInt(endStr, 10);
-        if (!Number.isFinite(suffixLength) || suffixLength <= 0) {
+      if (rangeHeader && typeof rangeHeader === "string" && totalSize > 0) {
+        const parsed = parseByteRange(rangeHeader, totalSize);
+        if (!parsed.valid) {
           res.setHeader("Content-Range", `bytes */${totalSize}`);
           return res.status(416).end();
         }
-        start = Math.max(0, totalSize - suffixLength);
-        end = totalSize - 1;
-      } else {
-        start = Number.parseInt(startStr, 10);
-        end = endStr !== "" ? Number.parseInt(endStr, 10) : totalSize - 1;
+        const chunk = cachedBuffer.subarray(parsed.start, parsed.end + 1);
+        res.setHeader("Content-Range", `bytes ${parsed.start}-${parsed.end}/${totalSize}`);
+        res.setHeader("Content-Length", chunk.length);
+        return res.status(206).end(chunk);
       }
 
-      if (
-        !Number.isFinite(start) ||
-        !Number.isFinite(end) ||
-        start < 0 ||
-        start >= totalSize ||
-        end < start
-      ) {
-        res.setHeader("Content-Range", `bytes */${totalSize}`);
-        return res.status(416).end();
-      }
-
-      end = Math.min(end, totalSize - 1);
-      const chunk = pdfBuffer.subarray(start, end + 1);
-
-      res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
-      res.setHeader("Content-Length", chunk.length);
-      return res.status(206).end(chunk);
+      res.setHeader("Content-Length", totalSize);
+      return res.status(200).end(cachedBuffer);
     }
 
-    res.setHeader("Content-Length", totalSize);
-    return res.status(200).end(pdfBuffer);
+    // 2. Local disk fallback: stream directly with fs.createReadStream + Range support
+    const localFile = await resolveLocalPdfFile(document);
+    if (localFile) {
+      const { filePath, size: totalSize } = localFile;
+      setCommonPdfHeaders(res, document, `"${cacheKey}-${totalSize}"`);
+
+      let streamOpts;
+      if (rangeHeader && typeof rangeHeader === "string" && totalSize > 0) {
+        const parsed = parseByteRange(rangeHeader, totalSize);
+        if (!parsed.valid) {
+          res.setHeader("Content-Range", `bytes */${totalSize}`);
+          return res.status(416).end();
+        }
+        res.setHeader("Content-Range", `bytes ${parsed.start}-${parsed.end}/${totalSize}`);
+        res.setHeader("Content-Length", parsed.end - parsed.start + 1);
+        res.status(206);
+        streamOpts = { start: parsed.start, end: parsed.end };
+      } else {
+        res.setHeader("Content-Length", totalSize);
+        res.status(200);
+      }
+
+      const fileStream = createReadStream(filePath, streamOpts);
+      try {
+        await pipeline(fileStream, res);
+      } catch (streamErr) {
+        if (!isClientAbortError(streamErr)) {
+          throw streamErr;
+        }
+      }
+      return;
+    }
+
+    // 3. Upstream Cloudinary streaming: forward Range header, 15s header-only timeout, signed URL fallback
+    const candidateUrls = buildCloudinaryStreamUrls(document);
+    if (candidateUrls.length === 0) {
+      return res.status(400).json({ message: "No PDF asset URL available for document." });
+    }
+
+    let upstreamRes = null;
+    let lastStatus = null;
+    let lastError = null;
+
+    for (const url of candidateUrls) {
+      if (res.destroyed || res.writableEnded) {
+        return;
+      }
+      try {
+        const candidateRes = await fetchUpstreamWithHeaderTimeout(url, rangeHeader, res);
+
+        if (candidateRes.status === 416) {
+          const contentRange = candidateRes.headers.get("content-range");
+          if (contentRange) res.setHeader("Content-Range", contentRange);
+          await candidateRes.body?.cancel?.().catch(() => {});
+          return res.status(416).end();
+        }
+
+        if (candidateRes.ok && candidateRes.body) {
+          upstreamRes = candidateRes;
+          break;
+        }
+
+        lastStatus = candidateRes.status;
+        await candidateRes.body?.cancel?.().catch(() => {});
+
+        // Retry with signed/fallback URLs on 401/403/404 or transient upstream errors
+        if (![401, 403, 404, 408, 429].includes(candidateRes.status) && candidateRes.status < 500) {
+          break;
+        }
+      } catch (err) {
+        if (res.destroyed || res.writableEnded) {
+          return;
+        }
+        lastError = err;
+        logger.warn("pdf_stream_upstream_attempt_failed", {
+          documentId: cacheKey,
+          error: err?.message,
+        });
+      }
+    }
+
+    if (!upstreamRes) {
+      if (lastError && !lastStatus) {
+        throw lastError;
+      }
+      return res.status(lastStatus >= 400 ? lastStatus : 502).json({
+        message: "Failed to fetch asset from upstream storage.",
+      });
+    }
+
+    const upstreamEtag = upstreamRes.headers.get("etag") || `"${cacheKey}"`;
+    setCommonPdfHeaders(res, document, upstreamEtag);
+
+    const upstreamAcceptRanges = upstreamRes.headers.get("accept-ranges");
+    if (upstreamAcceptRanges) {
+      res.setHeader("Accept-Ranges", upstreamAcceptRanges);
+    }
+    const upstreamContentRange = upstreamRes.headers.get("content-range");
+    if (upstreamContentRange) {
+      res.setHeader("Content-Range", upstreamContentRange);
+    }
+    const upstreamContentLength = upstreamRes.headers.get("content-length");
+    if (upstreamContentLength) {
+      res.setHeader("Content-Length", upstreamContentLength);
+    }
+
+    res.status(upstreamRes.status);
+
+    const nodeStream = Readable.fromWeb(upstreamRes.body);
+    try {
+      await pipeline(nodeStream, res);
+    } catch (streamErr) {
+      if (!isClientAbortError(streamErr)) {
+        throw streamErr;
+      }
+    }
   } catch (error) {
+    if (isClientAbortError(error) || res.destroyed || res.writableEnded) {
+      return;
+    }
     console.error("[STREAM_PDF_ERROR]:", error);
     if (!res.headersSent) {
       return res.status(500).json({ message: "Internal server error streaming document" });

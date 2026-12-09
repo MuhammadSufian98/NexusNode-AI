@@ -26,6 +26,22 @@ export default function Header() {
   );
 
   const user = useAuth((state) => state.user);
+  const isAuthenticated = useAuth((state) => state.isAuthenticated);
+  const hasToken = React.useSyncExternalStore(
+    emptySubscribe,
+    () => {
+      try {
+        return Boolean(
+          localStorage.getItem("token") ||
+            localStorage.getItem("jwt") ||
+            localStorage.getItem("authToken")
+        );
+      } catch {
+        return false;
+      }
+    },
+    () => false
+  );
 
   useEffect(() => {
     document.body.style.overflow = mobileMenuOpen ? "hidden" : "unset";
@@ -135,7 +151,7 @@ export default function Header() {
     }
   };
 
-  const isUserAuthenticated = mounted && Boolean(user);
+  const isUserAuthenticated = mounted && Boolean(user || isAuthenticated || hasToken);
 
   return (
     <div

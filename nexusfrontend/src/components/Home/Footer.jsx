@@ -161,17 +161,17 @@ export default function Footer() {
     },
     {
       icon: <LinkedinIcon size={16} />,
-      href: "https://linkedin.com",
+      href: "https://www.linkedin.com/in/muhammad-sufian-66a6bb32b/",
       label: "LinkedIn",
     },
     {
       icon: <XTwitterIcon size={14} />,
-      href: "https://x.com",
+      href: "https://x.com/M_Sufian98",
       label: "X (Twitter)",
     },
     {
       icon: <InstagramIcon size={16} />,
-      href: "https://instagram.com",
+      href: "https://www.instagram.com/muhammad_sufian98/",
       label: "Instagram",
     },
   ];

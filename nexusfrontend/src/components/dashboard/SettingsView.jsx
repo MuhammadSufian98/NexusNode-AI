@@ -1094,7 +1094,7 @@ export function SettingsView() {
                       }}
                       className="px-3 py-1.5 rounded-xl bg-accent text-white text-[11px] font-semibold cursor-pointer hover:opacity-95 active:scale-[0.98] transition-transform"
                     >
-                      Restart Guided Tutorial
+                      Rewatch Tutorial
                     </button>
                   </div>
                 </div>

@@ -50,6 +50,6 @@ export function sanitizeUserForClient(userDoc) {
   return {
     ...plain,
     id: String(plain._id || plain.id || ""),
-    showTutorial: plain.showTutorial ?? true,
+    showTutorial: plain.showTutorial === true,
   };
 }

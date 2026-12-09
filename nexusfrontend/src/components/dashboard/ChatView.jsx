@@ -1194,7 +1194,8 @@ export function ChatView() {
   const cancelGeneration = useChatStore((state) => state.cancelGeneration);
   const createSession = useChatStore((state) => state.createSession);
   const loadSessionMessages = useChatStore((state) => state.loadSessionMessages);
-  const conversations = useChatStore((state) => state.conversations) || [];
+  const rawConversations = useChatStore((state) => state.conversations);
+  const conversations = rawConversations || EMPTY_ARRAY;
   const pendingPrompt = useChatStore((state) => state.pendingPrompt);
   const setPendingPrompt = useChatStore((state) => state.setPendingPrompt);
 

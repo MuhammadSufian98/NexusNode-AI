@@ -8,7 +8,6 @@ import HeroSection from "@/components/Home/HeroSection";
 import InteractiveShowcase from "@/components/Home/InteractiveShowcase";
 import IntelligenceStack from "@/components/Home/IntelligenceStack";
 import HowItWorks from "@/components/Home/HowItWorks";
-import SecuritySection from "@/components/Home/SecuritySection";
 import TestimonialsSection from "@/components/Home/TestimonialsSection";
 import Footer from "@/components/Home/Footer";
 
@@ -60,17 +59,12 @@ export default function HomePage() {
           <IntelligenceStack />
         </div>
 
-        {/* Layer 4 (z-30 relative): HowItWorks (Pinned h-screen dark theater stage) */}
+        {/* Layer 4 (z-30 relative): HowItWorks (Responsive 3-Step Pipeline) */}
         <div className="relative z-30">
           <HowItWorks />
         </div>
 
-        {/* Layer 5 (z-40 bg-canvas relative shadow-[0_-20px_50px_rgba(0,0,0,0.25)]): SecuritySection */}
-        <div className="relative z-40 bg-canvas shadow-[0_-20px_50px_rgba(0,0,0,0.25)]">
-          <SecuritySection />
-        </div>
-
-        {/* Layer 6 (z-40 bg-canvas relative): TestimonialsSection */}
+        {/* Layer 5 (z-40 bg-canvas relative): Verified Trust, Security & Benchmarks + Testimonials */}
         <div className="relative z-40 bg-canvas">
           <TestimonialsSection />
         </div>

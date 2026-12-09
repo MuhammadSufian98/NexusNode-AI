@@ -299,6 +299,9 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
       } else {
         setActiveSection("chat");
       }
+      if (!snap.documents || snap.documents.length === 0) {
+        useDocumentStore.getState().fetchDocuments({ silent: true });
+      }
     } else {
       const docState = useDocumentStore.getState();
       useDocumentStore.setState({
@@ -306,6 +309,7 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
           (d) => (d.id || d._id) !== TUTORIAL_DOC_ID
         ),
       });
+      useDocumentStore.getState().fetchDocuments({ silent: true });
     }
     snapshotRef.current = null;
     hasInjectedRef.current = false;
@@ -343,9 +347,9 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
   // Initialize sandbox on open; clean up on close/unmount
   useEffect(() => {
     if (!isOpen) return;
+    setShowTutorial(false);
     setIsSleeping(false);
     clearTourBubble();
-    setStepIndex(0);
     injectDummyVault();
     return () => {
       clearSpotlight();
@@ -353,9 +357,12 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
       if (hasInjectedRef.current) {
         restoreRealWorkspace();
       }
+      setStepIndex(0);
+      setLockNotice(false);
     };
   }, [
     isOpen,
+    setShowTutorial,
     setIsSleeping,
     injectDummyVault,
     clearSpotlight,
@@ -370,7 +377,6 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
     if (!isOpen) return;
 
     clearTourBubble();
-    setLockNotice(false);
 
     if (step.id === "vault") {
       injectDummyVault();
@@ -390,7 +396,6 @@ export default function GuidedTourOverlay({ isOpen, onClose }) {
       }
     } else if (step.id === "finish") {
       clearSpotlight();
-      setTargetRect(null);
       react({
         mood: "happy",
         text: "All 5 steps complete! Click Start Exploring to enter your workspace.",

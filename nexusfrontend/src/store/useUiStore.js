@@ -115,7 +115,8 @@ export const useUiStore = create((set, get) => ({
   syncFromUrl: () => {
     if (typeof window === "undefined") return;
     try {
-      const page = new URLSearchParams(window.location.search).get("page");
+      const params = new URLSearchParams(window.location.search);
+      const page = params.get("page") || params.get("tab");
       const target =
         page === "dashboard"
           ? "overview"

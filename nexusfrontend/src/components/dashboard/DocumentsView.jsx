@@ -18,15 +18,21 @@ import {
   UploadCloud,
   Loader2,
   X,
+  Network,
 } from "lucide-react";
 import { toast } from "react-hot-toast";
-import { useDocumentStore, useUiStore, useAuth } from "@/store";
+import { useDocumentStore, useUiStore, useChatStore, useAuth } from "@/store";
 import { formatDate } from "@/utils/formatters";
 import dynamic from "next/dynamic";
 
 const PdfViewer = dynamic(() => import("@/components/PdfViewer"), {
   ssr: false,
 });
+
+const DocumentKnowledgeTree = dynamic(
+  () => import("@/components/tree/DocumentKnowledgeTree"),
+  { ssr: false }
+);
 
 const containerVariants = {
   initial: { opacity: 0 },
@@ -49,6 +55,7 @@ const itemVariants = {
 const DocumentCard = React.memo(function DocumentCard({
   doc,
   onOpenPdf,
+  onOpenTree,
   onSelectDoc,
   onDeleteDoc,
   onExpandTier,
@@ -234,7 +241,7 @@ const DocumentCard = React.memo(function DocumentCard({
           <span>{formatDate(doc.uploadedAt)}</span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={(e) => {
@@ -254,10 +261,33 @@ const DocumentCard = React.memo(function DocumentCard({
             onClick={(e) => {
               e.stopPropagation();
               if (!isReady) return;
+              onOpenTree(doc);
+            }}
+            disabled={!isReady}
+            title={
+              isReady
+                ? "Open Semantic Knowledge Tree"
+                : "Available once indexing finishes"
+            }
+            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold transition-colors border ${
+              isReady
+                ? "bg-accent-soft text-accent border-accent/25 hover:bg-accent/20 cursor-pointer active:scale-[0.98]"
+                : "bg-surface-elevated text-text-muted border-border-subtle opacity-50 pointer-events-auto cursor-not-allowed"
+            }`}
+          >
+            <Network size={11} />
+            <span>Tree</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!isReady) return;
               onSelectDoc(doc);
             }}
             disabled={!isReady}
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-semibold transition-colors bg-surface-elevated text-text-primary hover:bg-surface border border-border-subtle disabled:opacity-40 disabled:pointer-events-none cursor-pointer active:scale-[0.98] transition-transform duration-100 ease-out"
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-semibold transition-colors bg-surface-elevated text-text-primary hover:bg-surface border border-border-subtle disabled:opacity-40 disabled:pointer-events-none cursor-pointer active:scale-[0.98]"
           >
             <MessageSquare size={11} />
             <span>Chat</span>
@@ -295,6 +325,8 @@ export function DocumentsView() {
   const uploadProgress = useDocumentStore((state) => state.uploadProgress);
 
   const setActiveSection = useUiStore((state) => state.setActiveSection);
+  const openCitationPreview = useUiStore((state) => state.openCitationPreview);
+  const setPendingPrompt = useChatStore((state) => state.setPendingPrompt);
   const user = useAuth((state) => state.user);
 
   const maxDocuments = user?.limits?.maxDocuments;
@@ -307,6 +339,7 @@ export function DocumentsView() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDoc, setActiveDoc] = useState(null);
+  const [treeDoc, setTreeDoc] = useState(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [dragCounter, setDragCounter] = useState(0);
   const fileInputRef = useRef(null);
@@ -583,6 +616,7 @@ export function DocumentsView() {
                   key={docId}
                   doc={doc}
                   onOpenPdf={handleOpenViewer}
+                  onOpenTree={(d) => setTreeDoc(d)}
                   onSelectDoc={(d) => {
                     selectDocument(d);
                     setActiveSection("chat");
@@ -598,6 +632,46 @@ export function DocumentsView() {
 
       {/* PDF VIEWER MODAL (Outside animated list) */}
       <PdfViewer doc={activeDoc} onClose={handleCloseViewer} />
+
+      {/* PER-DOCUMENT KNOWLEDGE TREE MODAL */}
+      {treeDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Knowledge Tree for ${treeDoc.name || treeDoc.title || "Document"}`}
+          className="fixed inset-0 z-[75] p-2 sm:p-5 bg-[#1C1917]/45 backdrop-blur-xs flex items-center justify-center"
+          onClick={() => setTreeDoc(null)}
+        >
+          <div
+            className="w-full max-w-5xl h-[88dvh] rounded-2xl border border-[#E6E2DA] bg-[#FAF9F6] shadow-2xl overflow-hidden flex flex-col min-h-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <DocumentKnowledgeTree
+              documentId={treeDoc.id || treeDoc._id}
+              documentMeta={treeDoc}
+              onAskAi={(query) => {
+                if (!query) return;
+                selectDocument(treeDoc);
+                setPendingPrompt(query);
+                setTreeDoc(null);
+                setActiveSection("chat");
+              }}
+              onJumpToPage={(pageNumber) => {
+                selectDocument(treeDoc);
+                openCitationPreview({
+                  documentId: treeDoc.id || treeDoc._id,
+                  fileName: treeDoc.name || treeDoc.title || "Document.pdf",
+                  pageNumber: pageNumber || 1,
+                  pageCount: treeDoc.pages || treeDoc.totalPageCount,
+                });
+                setTreeDoc(null);
+                setActiveSection("chat");
+              }}
+              onClose={() => setTreeDoc(null)}
+            />
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 }
