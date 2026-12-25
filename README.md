@@ -143,5 +143,4 @@ npm run dev            # Starts Next.js on http://localhost:3000
 - **Live App:** [https://nexusnodeai.msufian.com/](https://nexusnodeai.msufian.com/)
 - **GitHub:** [https://github.com/MuhammadSufian98](https://github.com/MuhammadSufian98)
 - **LinkedIn:** [https://www.linkedin.com/in/muhammad-sufian-66a6bb32b/](https://www.linkedin.com/in/muhammad-sufian-66a6bb32b/)
-- **X (Twitter):** [https://x.com/M_Sufian98](https://x.com/M_Sufian98)
 - **Instagram:** [https://www.instagram.com/muhammad_sufian98/](https://www.instagram.com/muhammad_sufian98/)
