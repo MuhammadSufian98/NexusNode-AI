@@ -65,11 +65,9 @@ const internalLog = (...args) =>
 // --- CORS STRATEGY ---
 const normalizeOrigin = (value = "") => value.replace(/\/+$/, "");
 
-const ALLOWED_ORIGINS = (process.env.FRONTEND_URLS || "http://localhost:3000")
-  .split(",")
-  .map((o) => o.trim())
-  .map((origin) => normalizeOrigin(origin))
-  .filter(Boolean);
+const ALLOWED_ORIGINS = [
+  normalizeOrigin((process.env.FRONTEND_URL || "http://localhost:3000").trim()),
+].filter(Boolean);
 
 const isAllowedOrigin = (origin = "") => {
   const cleanedOrigin = normalizeOrigin(origin);

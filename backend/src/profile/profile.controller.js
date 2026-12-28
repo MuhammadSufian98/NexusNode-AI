@@ -1,11 +1,8 @@
-import crypto from "crypto";
 import bcrypt from "bcrypt";
 import User, { getUserQuotaStatus } from "../auth/auth.model.js";
 import Document from "../rag/documents.model.js";
 import DocumentChunk from "../rag/documentChunks.model.js";
 import Conversation from "../models/conversation.model.js";
-import nodemailer from "nodemailer";
-import TempCode from "../auth/tempCode.model.js";
 import { logger } from "../utils/logger.js";
 import cloudinary from "../utils/cloudinary.js";
 import {
@@ -13,33 +10,6 @@ import {
   sanitizeUserForClient,
   findForbiddenAccountField,
 } from "../utils/sanitizeUser.js";
-
-const SIX_DIGIT_CODE_MIN = 100000;
-const SIX_DIGIT_CODE_MAX = 999999;
-const OTP_TTL_MS = 5 * 60 * 1000;
-
-const mailTransporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
-  port: 587,
-  secure: false,
-  connectionTimeout: 10000,
-  greetingTimeout: 10000,
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_PASS,
-  },
-});
-
-const normalizeEmail = (value = "") => value.trim().toLowerCase();
-
-const isEmailLike = (value = "") => /^\S+@\S+\.\S+$/.test(value);
-
-const maskEmail = (email = "") => {
-  const [localPart, domain = ""] = email.split("@");
-  if (!localPart || !domain) return "unknown";
-  const visible = localPart.slice(0, 2);
-  return `${visible}${"*".repeat(Math.max(localPart.length - 2, 1))}@${domain}`;
-};
 
 const publicUser = (user, stats = {}) => {
   const clean = sanitizeUserForClient(user);
@@ -94,34 +64,6 @@ const publicUser = (user, stats = {}) => {
       conversations: Number(stats.conversationCount ?? stats.conversations ?? 0),
     },
   };
-};
-
-const sendVerificationCode = async (email, contextLabel = "PROFILE_EMAIL_CHANGE") => {
-  const otpCode = String(crypto.randomInt(SIX_DIGIT_CODE_MIN, SIX_DIGIT_CODE_MAX + 1));
-
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-
-  await TempCode.findOneAndUpdate(
-    { email },
-    { email, code: otpCode, expiresAt },
-    {
-      upsert: true,
-      returnDocument: "after",
-      setDefaultsOnInsert: true,
-    },
-  );
-
-  await mailTransporter.sendMail({
-    from: `"NexusNode AI" <${process.env.GMAIL_USER}>`,
-    to: email,
-    subject: "Verify your new NexusNode AI email",
-    text: `Your NexusNode AI verification code is ${otpCode}. It expires in 5 minutes.`,
-  });
-
-  logger.info("profile_verification_code_generated", {
-    context: contextLabel,
-    email: maskEmail(email),
-  });
 };
 
 export const getProfile = async (req, res) => {

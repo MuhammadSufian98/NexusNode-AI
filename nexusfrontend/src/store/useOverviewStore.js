@@ -33,6 +33,10 @@ export const useOverviewStore = create((set, get) => ({
   },
 
   fetchOverviewData: async () => {
+    if (useAuth.getState().authStatus !== "authenticated") {
+      set({ isLoading: false });
+      return get().overviewData;
+    }
     set({ isLoading: true });
     try {
       const payload = await overviewApi.getOverviewStats({

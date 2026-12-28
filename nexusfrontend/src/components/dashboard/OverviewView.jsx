@@ -51,6 +51,7 @@ const EMPTY_ARRAY = [];
 export function OverviewView() {
   const user = useAuth((state) => state.user);
   const quota = useAuth((state) => state.quota);
+  const authStatus = useAuth((state) => state.authStatus);
   const useCustomKeys = useSettingsStore((state) => state.useCustomKeys);
   const selectedProvider = useSettingsStore((state) => state.selectedProvider);
   const selectedModel = useSettingsStore((state) => state.selectedModel);
@@ -74,15 +75,18 @@ export function OverviewView() {
   const fileInputRef = useRef(null);
 
   useEffect(() => {
+    if (authStatus !== "authenticated") return;
     fetchOverviewData();
     const handleRefresh = () => {
-      fetchOverviewData();
+      if (useAuth.getState().authStatus === "authenticated") {
+        fetchOverviewData();
+      }
     };
     window.addEventListener("nexus:overview-refresh", handleRefresh);
     return () => {
       window.removeEventListener("nexus:overview-refresh", handleRefresh);
     };
-  }, [fetchOverviewData]);
+  }, [authStatus, fetchOverviewData]);
 
   // Compute live RAG workspace metrics from /api/overview & /api/rag/documents
   const stats = useMemo(() => {

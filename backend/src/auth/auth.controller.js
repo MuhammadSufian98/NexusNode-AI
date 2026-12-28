@@ -1,7 +1,8 @@
 import crypto from "crypto";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
-import nodemailer from "nodemailer";
+// Legacy SMTP (Nodemailer) commented out — Brevo HTTPS API replaced SMTP for Render Free.
+// import nodemailer from "nodemailer";
 
 import User, { getUserQuotaStatus } from "./auth.model.js";
 import SystemConfig from "../models/SystemConfig.js";
@@ -31,17 +32,18 @@ const RESERVED_USERNAMES = new Set([
   "dashboard",
 ]);
 
-const mailTransporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
-  port: 587,
-  secure: false,
-  connectionTimeout: 10000,
-  greetingTimeout: 10000,
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_PASS,
-  },
-});
+// Legacy SMTP transporter commented out — Brevo HTTPS API replaced SMTP for Render Free.
+// const mailTransporter = nodemailer.createTransport({
+//   host: "smtp.gmail.com",
+//   port: 587,
+//   secure: false,
+//   connectionTimeout: 10000,
+//   greetingTimeout: 10000,
+//   auth: {
+//     user: process.env.GMAIL_USER,
+//     pass: process.env.GMAIL_PASS,
+//   },
+// });
 
 const signToken = (user) =>
   jwt.sign(
@@ -129,10 +131,12 @@ const sendVerificationCode = async (
   const otpCode = String(crypto.randomInt(SIX_DIGIT_CODE_MIN, SIX_DIGIT_CODE_MAX + 1));
 
   const expiresAt = new Date(Date.now() + ttlMs);
+  const ttlMinutes = Math.max(1, Math.round(ttlMs / 60000));
 
   logger.info("auth_otp_requested", {
     context: contextLabel,
     purpose,
+    provider: "brevo",
     email: maskEmail(email),
     collection: TempCode.collection.name,
   });
@@ -148,7 +152,7 @@ const sendVerificationCode = async (
   );
 
   const subject = "🔐 Secure Access: Your Neural Verification Code";
-  const text = `Your NexusNode AI verification code is ${otpCode}. It expires in 5 minutes.`;
+  const text = `Your NexusNode AI verification code is ${otpCode}. It expires in ${ttlMinutes} minute${ttlMinutes === 1 ? "" : "s"}.`;
   const html = `
           <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8fafc; padding: 40px 20px; color: #1e293b;">
             <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 24px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);">
@@ -174,7 +178,7 @@ const sendVerificationCode = async (
                 </div>
 
                 <p style="color: #94a3b8; font-size: 11px; margin-bottom: 0;">
-                  This code will expire in <strong style="color: #e11d48;">5 minutes</strong>. <br>
+                  This code will expire in <strong style="color: #e11d48;">${ttlMinutes} minute${ttlMinutes === 1 ? "" : "s"}</strong>. <br>
                   If you did not request this, please ignore this email.
                 </p>
               </div>
@@ -188,78 +192,101 @@ const sendVerificationCode = async (
           </div>
         `;
 
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
-  if (resendApiKey) {
-    logger.info("auth_resend_handshake_start", {
+  // Legacy SMTP (Nodemailer) delivery commented out — Brevo HTTPS API replaced SMTP for Render Free.
+  // logger.info("auth_smtp_handshake_start", {
+  //   context: contextLabel,
+  //   email: maskEmail(email),
+  // });
+  //
+  // try {
+  //   await mailTransporter.sendMail({
+  //     from: `"NexusNode AI" <${process.env.GMAIL_USER}>`,
+  //     to: email,
+  //     subject,
+  //     text,
+  //     html,
+  //   });
+  //   logger.info("auth_smtp_handshake_success", {
+  //     context: contextLabel,
+  //     email: maskEmail(email),
+  //   });
+  // } catch (error) {
+  //   logger.error("auth_smtp_handshake_failed", {
+  //     context: contextLabel,
+  //     email: maskEmail(email),
+  //     error: error.message,
+  //   });
+  //   throw error;
+  // }
+
+  const brevoApiKey = process.env.BREVO_API_KEY?.trim();
+  const senderEmail = process.env.GMAIL_USER?.trim();
+
+  if (!brevoApiKey) {
+    logger.error("auth_brevo_handshake_failed", {
       context: contextLabel,
       email: maskEmail(email),
+      error: "BREVO_API_KEY is not configured",
     });
-
-    try {
-      const from = process.env.EMAIL_FROM?.trim() || "NexusNode AI <onboarding@resend.dev>";
-      const response = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from,
-          to: [email],
-          subject,
-          text,
-          html,
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-
-      if (!response.ok) {
-        const errorBody = await response.text().catch(() => "");
-        throw new Error(`Resend API error (${response.status}): ${errorBody.slice(0, 300)}`);
-      }
-
-      logger.info("auth_resend_handshake_success", {
-        context: contextLabel,
-        email: maskEmail(email),
-      });
-      return;
-    } catch (error) {
-      logger.error("auth_resend_handshake_failed", {
-        context: contextLabel,
-        email: maskEmail(email),
-        error: error.message,
-      });
-      const deliveryError = new Error("Email delivery failed");
-      deliveryError.statusCode = 503;
-      deliveryError.code = "EMAIL_DELIVERY_FAILED";
-      throw deliveryError;
-    }
+    const deliveryError = new Error("Email delivery failed");
+    deliveryError.statusCode = 503;
+    deliveryError.code = "EMAIL_DELIVERY_FAILED";
+    throw deliveryError;
   }
 
-  logger.info("auth_smtp_handshake_start", {
+  if (!senderEmail) {
+    logger.error("auth_brevo_handshake_failed", {
+      context: contextLabel,
+      email: maskEmail(email),
+      error: "GMAIL_USER sender email is not configured",
+    });
+    const deliveryError = new Error("Email delivery failed");
+    deliveryError.statusCode = 503;
+    deliveryError.code = "EMAIL_DELIVERY_FAILED";
+    throw deliveryError;
+  }
+
+  logger.info("auth_brevo_handshake_start", {
     context: contextLabel,
     email: maskEmail(email),
   });
 
   try {
-    await mailTransporter.sendMail({
-      from: `"NexusNode AI" <${process.env.GMAIL_USER}>`,
-      to: email,
-      subject,
-      text,
-      html,
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": brevoApiKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        sender: { name: "NexusNode AI", email: senderEmail },
+        to: [{ email }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+      signal: AbortSignal.timeout(8000),
     });
-    logger.info("auth_smtp_handshake_success", {
+
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => "");
+      throw new Error(`Brevo API error (${response.status}): ${errorBody.slice(0, 300)}`);
+    }
+
+    logger.info("auth_brevo_handshake_success", {
       context: contextLabel,
       email: maskEmail(email),
     });
   } catch (error) {
-    logger.error("auth_smtp_handshake_failed", {
+    logger.error("auth_brevo_handshake_failed", {
       context: contextLabel,
       email: maskEmail(email),
       error: error.message,
     });
-    throw error;
+    const deliveryError = new Error("Email delivery failed");
+    deliveryError.statusCode = 503;
+    deliveryError.code = "EMAIL_DELIVERY_FAILED";
+    throw deliveryError;
   }
 };
 

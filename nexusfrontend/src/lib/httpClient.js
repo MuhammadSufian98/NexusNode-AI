@@ -9,34 +9,117 @@ const API_URL = (rawApiUrl || (isProduction ? "" : "http://localhost:5000")).rep
   ""
 );
 
+let isRedirectingToAuth = false;
+
 /**
- * Clears local auth credentials, resets Zustand auth state, and redirects to /auth/login
+ * Reset the single-shot auth redirect guard after a fresh successful login/register.
  */
-export function handleUnauthorizedSession() {
+export function resetAuthRedirectGuard() {
+  isRedirectingToAuth = false;
+}
+
+/**
+ * Synchronously clear all client-accessible auth tokens and session cookies.
+ */
+export function clearPersistedAuthStorage() {
   if (typeof window === "undefined") return;
   try {
     localStorage.removeItem("token");
     localStorage.removeItem("jwt");
     localStorage.removeItem("authToken");
-    document.cookie = "nn_session=; Path=/; Max-Age=0; SameSite=Lax";
+    localStorage.removeItem("nn_doc_groups_v1");
   } catch {
     // ignore localStorage access issues in private modes
   }
 
-  // Lazily reset Zustand auth store to avoid circular module imports
+  try {
+    const cookieNames = ["nn_session", "token", "jwt", "auth_token"];
+    for (const name of cookieNames) {
+      document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
+      document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax; Secure`;
+    }
+  } catch {
+    // ignore cookie write errors
+  }
+}
+
+function isUserNotFoundError(error) {
+  const data = error?.response?.data;
+  const code = String(data?.code || data?.errorCode || "").toLowerCase();
+  const message = String(data?.message || data?.error || "").toLowerCase();
+  return (
+    code === "auth_user_not_found" ||
+    code.includes("user_not_found") ||
+    message.includes("auth_user_not_found") ||
+    message.includes("user not found")
+  );
+}
+
+/**
+ * Clears local auth credentials, resets Zustand auth/RAG state, stops polling,
+ * and performs a single-shot redirect to /auth/login when on a protected route.
+ */
+export function handleUnauthorizedSession({
+  reason = "session_expired",
+  redirectToSignup = false,
+  forceRedirect = false,
+} = {}) {
+  if (typeof window === "undefined") return;
+
+  clearPersistedAuthStorage();
+
+  // Lazily reset Zustand stores to avoid circular module imports
   import("@/store/authStore")
     .then(({ useAuth }) => {
       useAuth.setState({
         user: null,
         isAuthenticated: false,
         authChecked: true,
+        authStatus: "unauthenticated",
+        authFailureReason: redirectToSignup ? "auth_user_not_found" : reason,
+        hydrated: true,
+        serverOffline: false,
         loading: false,
       });
     })
     .catch(() => {});
 
-  if (!window.location.pathname.startsWith("/auth")) {
-    window.location.replace("/auth/login");
+  import("@/store/useDocumentStore")
+    .then(({ useDocumentStore }) => {
+      useDocumentStore.getState().stopPolling();
+      useDocumentStore.setState({
+        documents: [],
+        documentGroups: [],
+        activeGroupId: null,
+        selectedDocument: null,
+        selectedDocumentIds: [],
+        isLoading: false,
+        isLoadingGroups: false,
+      });
+    })
+    .catch(() => {});
+
+  import("@/store/useChatStore")
+    .then(({ useChatStore }) => {
+      useChatStore.setState({
+        messages: [],
+        activeChatId: null,
+      });
+    })
+    .catch(() => {});
+
+  const pathname = window.location.pathname || "";
+  const isOnAuthRoute = pathname.startsWith("/auth");
+  const isOnProtectedRoute = pathname.startsWith("/dashboard");
+
+  if (!isOnAuthRoute && (isOnProtectedRoute || forceRedirect) && !isRedirectingToAuth) {
+    isRedirectingToAuth = true;
+    const params = new URLSearchParams();
+    if (redirectToSignup) {
+      params.set("mode", "signup");
+    }
+    params.set("reason", reason || "session_expired");
+    window.location.replace(`/auth/login?${params.toString()}`);
   }
 }
 
@@ -75,13 +158,23 @@ httpClient.interceptors.response.use(
     // Global 401 Unauthorized handler
     if (error.response?.status === 401 && typeof window !== "undefined") {
       const reqUrl = error.config?.url || "";
-      // Exclude auth check/login/logout endpoints to avoid circular triggers
-      if (
-        !reqUrl.includes("/api/auth/login") &&
-        !reqUrl.includes("/api/auth/logout") &&
-        !reqUrl.includes("/api/profile/me")
-      ) {
-        handleUnauthorizedSession();
+      const isAuthMutation =
+        reqUrl.includes("/api/auth/login") ||
+        reqUrl.includes("/api/auth/logout") ||
+        reqUrl.includes("/api/auth/register") ||
+        reqUrl.includes("/api/auth/verify-email") ||
+        reqUrl.includes("/api/auth/verify-signup-otp") ||
+        reqUrl.includes("/api/auth/forgot-password") ||
+        reqUrl.includes("/api/auth/verify-reset-otp") ||
+        reqUrl.includes("/api/auth/reset-password");
+
+      if (!isAuthMutation) {
+        const userNotFound = isUserNotFoundError(error);
+        error.__handledUnauthorized = true;
+        handleUnauthorizedSession({
+          reason: "session_expired",
+          redirectToSignup: userNotFound,
+        });
       }
     }
 

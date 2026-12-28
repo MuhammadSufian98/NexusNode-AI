@@ -1155,6 +1155,7 @@ const EMPTY_ARRAY = [];
 // MAIN CHAT VIEW (VS CODE FLOATING BENTO ARCHITECTURE)
 // -------------------------------------------------------------
 export function ChatView() {
+  const authStatus = useAuth((state) => state.authStatus);
   const selectedDocument = useDocumentStore((state) => state.selectedDocument);
   const setSelectedDocument = useDocumentStore((state) => state.setSelectedDocument);
   const selectedDocumentIds = useDocumentStore((state) => state.selectedDocumentIds) || EMPTY_ARRAY;
@@ -1323,10 +1324,11 @@ export function ChatView() {
     return selectedDocument?.name || "";
   }, [activeGroup, activeScopeCount, selectedDocument?.name]);
 
-  // Fetch saved document groups once on mount
+  // Fetch saved document groups once authenticated
   useEffect(() => {
+    if (authStatus !== "authenticated") return;
     fetchDocumentGroups();
-  }, [fetchDocumentGroups]);
+  }, [authStatus, fetchDocumentGroups]);
 
   // Close quota popover on outside click
   useEffect(() => {

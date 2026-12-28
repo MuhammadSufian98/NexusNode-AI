@@ -19,11 +19,14 @@ import {
   GraduationCap,
   Briefcase,
   Check,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import GlassButton from "@/components/Button";
 import { useAuth } from "@/store/authStore";
 import {
   checkUsernameAvailability,
+  parseSignupError,
   verifySignupOtp,
 } from "@/services/authApi";
 import {
@@ -31,6 +34,152 @@ import {
   PERSONALIZATION_FIELDS,
   PERSONALIZATION_QUALIFICATIONS,
 } from "@/lib/personalizationOptions";
+
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 128;
+const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
+
+function evaluatePassword(password = "") {
+  const len = password.length;
+  const hasMinLength = len >= PASSWORD_MIN_LENGTH;
+  const withinMaxLength = len <= PASSWORD_MAX_LENGTH;
+  const isLengthValid = hasMinLength && withinMaxLength;
+  const hasUpper = /[A-Z]/.test(password);
+  const hasLower = /[a-z]/.test(password);
+  const hasNumber = /\d/.test(password);
+  const hasSymbol = /[^A-Za-z0-9]/.test(password);
+
+  let score = 0;
+  if (hasMinLength) score += 1;
+  if (len >= 12) score += 1;
+  if ((hasUpper && hasLower) || (hasNumber && hasSymbol)) score += 1;
+  if ((hasUpper || hasLower) && hasNumber && hasSymbol) score += 1;
+
+  const strengthLabel = !len
+    ? ""
+    : !isLengthValid
+    ? len > PASSWORD_MAX_LENGTH
+      ? "Too long"
+      : "Too short"
+    : score >= 4
+    ? "Strong"
+    : score >= 2
+    ? "Good"
+    : "Fair";
+
+  return {
+    len,
+    hasMinLength,
+    withinMaxLength,
+    isLengthValid,
+    score: isLengthValid ? Math.max(1, Math.min(3, score >= 4 ? 3 : score >= 2 ? 2 : 1)) : 0,
+    strengthLabel,
+  };
+}
+
+const SignupErrorBanner = ({
+  errorObj,
+  fallbackText,
+  currentStep,
+  onSwitchToLogin,
+  onGoStep,
+  onRetry,
+  retrying = false,
+}) => {
+  const message = errorObj?.message || fallbackText;
+  if (!message) return null;
+
+  const fieldErrorEntries = Object.entries(errorObj?.fieldErrors || {}).filter(
+    ([, msg]) => Boolean(msg) && msg !== message
+  );
+  const isConflict = Boolean(errorObj?.isConflict || errorObj?.status === 409);
+  const isEmailConflict = Boolean(
+    errorObj?.isEmailConflict ||
+      (isConflict && /email|account/i.test(message))
+  );
+  const isUsernameConflict = Boolean(
+    errorObj?.isUsernameConflict ||
+      (isConflict && /username/i.test(message))
+  );
+  const isMailFailure = Boolean(
+    errorObj?.isMailFailure ||
+      (errorObj?.status === 503 && errorObj?.code === "EMAIL_DELIVERY_FAILED")
+  );
+  const isOtpError = Boolean(errorObj?.isOtpError);
+  const canRetry = Boolean((errorObj?.retryable || isMailFailure) && onRetry);
+
+  const toneClasses = isMailFailure || errorObj?.isRateLimit
+    ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+    : "bg-rose-500/10 border-rose-500/30 text-rose-400";
+
+  return (
+    <div
+      role="alert"
+      className={`rounded-xl border px-3 py-2.5 text-xs space-y-1.5 transition-opacity duration-200 ${toneClasses}`}
+    >
+      <div className="flex items-start gap-2">
+        <AlertCircle size={14} className="shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <p className="font-semibold leading-snug">{message}</p>
+
+          {fieldErrorEntries.length > 0 && (
+            <ul className="space-y-0.5 text-[11px] opacity-90 list-disc pl-4">
+              {fieldErrorEntries.map(([field, msg]) => (
+                <li key={field}>{msg}</li>
+              ))}
+            </ul>
+          )}
+
+          {(isEmailConflict || isUsernameConflict || isOtpError || canRetry) && (
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
+              {isEmailConflict && onSwitchToLogin && (
+                <button
+                  type="button"
+                  onClick={onSwitchToLogin}
+                  className="font-bold underline underline-offset-2 text-accent hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  Sign in instead
+                </button>
+              )}
+
+              {isUsernameConflict && currentStep !== "register" && onGoStep && (
+                <button
+                  type="button"
+                  onClick={() => onGoStep("register", -1)}
+                  className="font-bold underline underline-offset-2 hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  Edit username
+                </button>
+              )}
+
+              {isOtpError && currentStep !== "verify" && onGoStep && (
+                <button
+                  type="button"
+                  onClick={() => onGoStep("verify", -1)}
+                  className="font-bold underline underline-offset-2 hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  Verify email again
+                </button>
+              )}
+
+              {canRetry && (
+                <button
+                  type="button"
+                  disabled={retrying}
+                  onClick={onRetry}
+                  className="inline-flex items-center gap-1 font-bold underline underline-offset-2 hover:opacity-85 transition-opacity cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw size={11} className={retrying ? "animate-spin" : ""} />
+                  {retrying ? "Retrying..." : "Try again"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const SignupFormInput = ({
   icon,
@@ -44,6 +193,8 @@ const SignupFormInput = ({
   onChange,
   rightBadge,
   required = true,
+  hasError = false,
+  autoComplete,
 }) => (
   <div className="space-y-1">
     <div className="flex items-center justify-between px-0.5">
@@ -61,7 +212,13 @@ const SignupFormInput = ({
         value={value}
         onChange={onChange}
         placeholder={placeholder}
-        className="w-full bg-surface-elevated border border-border-subtle rounded-xl py-2.5 pl-10 pr-10 text-sm text-text-primary placeholder:text-text-muted outline-none focus:border-accent focus:ring-2 focus:ring-accent-soft transition-all"
+        autoComplete={autoComplete}
+        aria-invalid={hasError || undefined}
+        className={`w-full bg-surface-elevated border rounded-xl py-2.5 pl-10 pr-10 text-sm text-text-primary placeholder:text-text-muted outline-none focus:ring-2 transition-[border-color,box-shadow] duration-150 ${
+          hasError
+            ? "border-rose-500/70 focus:border-rose-500 focus:ring-rose-500/20"
+            : "border-border-subtle focus:border-accent focus:ring-accent-soft"
+        }`}
         required={required}
       />
       {isPassword && (
@@ -92,13 +249,16 @@ const SignupForm = ({ onSwitchToLogin }) => {
     signupForm,
     personalizationForm,
     signupShowPass,
+    signupOtpVerified,
     verificationCode,
     loading,
     error,
+    signupError,
     requestVerificationCode,
     verifyAndRegister,
     setSignupStep,
     setSignupField,
+    setSignupOtpVerified,
     setPersonalizationField,
     setVerificationDigit,
     toggleSignupPass,
@@ -106,29 +266,42 @@ const SignupForm = ({ onSwitchToLogin }) => {
   } = useAuth();
 
   const [stepDir, setStepDir] = useState(1);
-  const [usernameStatus, setUsernameStatus] = useState("idle"); // idle | checking | available | taken
+  const [usernameStatus, setUsernameStatus] = useState("idle"); // idle | checking | available | taken | invalid
+  const [usernameMessage, setUsernameMessage] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
   const [calibrationStage, setCalibrationStage] = useState(0);
+  const [passwordTouched, setPasswordTouched] = useState(false);
 
   // Step 2 real OTP verification states
   const [otpVerifying, setOtpVerifying] = useState(false);
-  const [otpVerified, setOtpVerified] = useState(false);
-  const [otpError, setOtpError] = useState("");
+  const [otpErrorObj, setOtpErrorObj] = useState(null);
   const [otpShakeKey, setOtpShakeKey] = useState(0);
 
   const cleanUsername = String(signupForm.username || "").trim().toLowerCase();
+  const usernameFormatValid = USERNAME_REGEX.test(cleanUsername);
   const effectiveUsernameStatus =
-    cleanUsername.length < 3 ? "idle" : usernameStatus;
+    cleanUsername.length === 0
+      ? "idle"
+      : !usernameFormatValid
+      ? "invalid"
+      : usernameStatus;
+
+  const passwordCheck = evaluatePassword(signupForm.password);
+  const showPasswordFeedback =
+    passwordTouched || passwordCheck.len > 0;
 
   // Debounced 350ms username availability check
   useEffect(() => {
-    if (cleanUsername.length < 3) {
+    if (!usernameFormatValid) {
       return;
     }
 
     let cancelled = false;
     const timer = setTimeout(async () => {
-      if (!cancelled) setUsernameStatus("checking");
+      if (!cancelled) {
+        setUsernameStatus("checking");
+        setUsernameMessage("");
+      }
       try {
         const res = await checkUsernameAvailability(cleanUsername);
         if (cancelled) return;
@@ -137,8 +310,12 @@ const SignupForm = ({ onSwitchToLogin }) => {
             ? res.available
             : !res?.taken && !res?.exists;
         setUsernameStatus(available ? "available" : "taken");
+        setUsernameMessage(available ? "" : res?.message || "Already taken");
       } catch {
-        if (!cancelled) setUsernameStatus("idle");
+        if (!cancelled) {
+          setUsernameStatus("idle");
+          setUsernameMessage("");
+        }
       }
     }, 350);
 
@@ -146,7 +323,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cleanUsername]);
+  }, [cleanUsername, usernameFormatValid]);
 
   // Resend cooldown timer
   useEffect(() => {
@@ -178,48 +355,59 @@ const SignupForm = ({ onSwitchToLogin }) => {
   const goStep = useCallback(
     (nextStep, direction = 1) => {
       clearError();
+      setOtpErrorObj(null);
       setStepDir(direction);
       setSignupStep(nextStep);
     },
     [clearError, setSignupStep]
   );
 
-  const handleRegisterSubmit = async (e) => {
-    e.preventDefault();
-    if (effectiveUsernameStatus === "taken") return;
-    setOtpError("");
-    setOtpVerified(false);
+  const handleRequestOtp = useCallback(async () => {
+    setPasswordTouched(true);
+    if (!usernameFormatValid || effectiveUsernameStatus === "taken") return;
+    if (!passwordCheck.isLengthValid) return;
+
+    setOtpErrorObj(null);
     const ok = await requestVerificationCode();
     if (ok) {
       setStepDir(1);
       setResendCooldown(60);
     }
+  }, [
+    usernameFormatValid,
+    effectiveUsernameStatus,
+    passwordCheck.isLengthValid,
+    requestVerificationCode,
+  ]);
+
+  const handleRegisterSubmit = async (e) => {
+    e.preventDefault();
+    await handleRequestOtp();
   };
 
   const submitOtpVerification = useCallback(
     async (codeToVerify) => {
-      if (otpVerifying || otpVerified || codeToVerify.length < 6) return;
+      if (otpVerifying || signupOtpVerified || codeToVerify.length < 6) return;
       setOtpVerifying(true);
-      setOtpError("");
+      setOtpErrorObj(null);
       clearError();
 
       try {
         await verifySignupOtp({
-          email: String(signupForm.email || "").trim(),
+          email: String(signupForm.email || "").trim().toLowerCase(),
           code: codeToVerify,
         });
-        setOtpVerified(true);
+        setSignupOtpVerified(true);
         setTimeout(() => {
           goStep("role-field", 1);
-        }, 350);
+        }, 300);
       } catch (err) {
-        const msg =
-          err?.response?.data?.message ||
-          err?.response?.data?.error ||
-          err?.userFriendlyMessage ||
-          err?.message ||
-          "Invalid or expired verification code.";
-        setOtpError(msg);
+        const parsed = parseSignupError(
+          err,
+          "Invalid or expired verification code."
+        );
+        setOtpErrorObj(parsed);
+        setSignupOtpVerified(false);
         setOtpShakeKey((prev) => prev + 1);
         for (let idx = 0; idx < 6; idx += 1) {
           setVerificationDigit(idx, "");
@@ -233,16 +421,21 @@ const SignupForm = ({ onSwitchToLogin }) => {
     },
     [
       otpVerifying,
-      otpVerified,
+      signupOtpVerified,
       signupForm.email,
       clearError,
       goStep,
+      setSignupOtpVerified,
       setVerificationDigit,
     ]
   );
 
   const handleVerifySubmit = (e) => {
     e.preventDefault();
+    if (signupOtpVerified) {
+      goStep("role-field", 1);
+      return;
+    }
     submitOtpVerification(verificationCode.join(""));
   };
 
@@ -271,9 +464,18 @@ const SignupForm = ({ onSwitchToLogin }) => {
     }
   };
 
+  const handleResendCode = useCallback(async () => {
+    setOtpErrorObj(null);
+    clearError();
+    const ok = await requestVerificationCode();
+    if (ok) {
+      setResendCooldown(60);
+    }
+  }, [clearError, requestVerificationCode]);
+
   const onCodeChange = (index, value) => {
     if (!/^\d*$/.test(value)) return;
-    if (otpError) setOtpError("");
+    if (otpErrorObj) setOtpErrorObj(null);
 
     const digit = value.slice(-1);
     setVerificationDigit(index, digit);
@@ -399,6 +601,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   icon={<User size={15} />}
                   label="Full Name"
                   placeholder="Alex Mercer"
+                  autoComplete="name"
                   value={signupForm.alias}
                   onChange={(e) => setSignupField("alias", e.target.value)}
                 />
@@ -407,11 +610,16 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   icon={<AtSign size={15} />}
                   label="User ID (Username)"
                   placeholder="alex_mercer"
+                  autoComplete="username"
                   value={signupForm.username}
+                  hasError={
+                    effectiveUsernameStatus === "taken" ||
+                    effectiveUsernameStatus === "invalid"
+                  }
                   onChange={(e) =>
                     setSignupField(
                       "username",
-                      e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, "")
+                      e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "")
                     )
                   }
                   rightBadge={
@@ -423,9 +631,13 @@ const SignupForm = ({ onSwitchToLogin }) => {
                       <span className="inline-flex items-center gap-1 text-[10px] font-mono font-semibold text-emerald-500">
                         <Check size={10} /> Available
                       </span>
+                    ) : effectiveUsernameStatus === "invalid" ? (
+                      <span className="text-[10px] font-mono font-semibold text-rose-400">
+                        3–24 chars (a–z, 0–9, _)
+                      </span>
                     ) : effectiveUsernameStatus === "taken" ? (
-                      <span className="text-[10px] font-mono font-semibold text-accent">
-                        Already taken
+                      <span className="text-[10px] font-mono font-semibold text-rose-400 truncate max-w-[155px]">
+                        {usernameMessage || "Already taken"}
                       </span>
                     ) : null
                   }
@@ -435,31 +647,113 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   icon={<Mail size={15} />}
                   label="Email"
                   type="email"
+                  autoComplete="email"
                   placeholder="hello@nexus.ai"
+                  hasError={Boolean(signupError?.isEmailConflict)}
                   value={signupForm.email}
                   onChange={(e) => setSignupField("email", e.target.value)}
                 />
 
-                <SignupFormInput
-                  icon={<Lock size={15} />}
-                  label="Password"
-                  placeholder="••••••••"
-                  type={signupShowPass ? "text" : "password"}
-                  isPassword
-                  showPass={signupShowPass}
-                  onTogglePass={toggleSignupPass}
-                  value={signupForm.password}
-                  onChange={(e) => setSignupField("password", e.target.value)}
-                />
+                <div className="space-y-1.5">
+                  <SignupFormInput
+                    icon={<Lock size={15} />}
+                    label="Password"
+                    placeholder="••••••••"
+                    autoComplete="new-password"
+                    type={signupShowPass ? "text" : "password"}
+                    isPassword
+                    showPass={signupShowPass}
+                    onTogglePass={toggleSignupPass}
+                    hasError={showPasswordFeedback && !passwordCheck.isLengthValid}
+                    value={signupForm.password}
+                    onChange={(e) => {
+                      if (!passwordTouched) setPasswordTouched(true);
+                      setSignupField("password", e.target.value);
+                    }}
+                    rightBadge={
+                      showPasswordFeedback && passwordCheck.strengthLabel ? (
+                        <span
+                          className={`text-[10px] font-mono font-semibold ${
+                            !passwordCheck.isLengthValid
+                              ? "text-rose-400"
+                              : passwordCheck.score === 3
+                              ? "text-emerald-500"
+                              : passwordCheck.score === 2
+                              ? "text-amber-400"
+                              : "text-text-muted"
+                          }`}
+                        >
+                          {passwordCheck.strengthLabel}
+                        </span>
+                      ) : null
+                    }
+                  />
 
-                {error ? (
-                  <p className="text-xs text-rose-500 font-semibold">{error}</p>
-                ) : null}
+                  {showPasswordFeedback && (
+                    <div className="space-y-1 px-0.5">
+                      <div className="flex items-center gap-1" aria-hidden="true">
+                        {[1, 2, 3].map((segment) => (
+                          <span
+                            key={segment}
+                            className={`h-1 flex-1 rounded-full transition-colors duration-200 ${
+                              !passwordCheck.isLengthValid
+                                ? segment === 1
+                                  ? "bg-rose-500/70"
+                                  : "bg-border-subtle"
+                                : segment <= passwordCheck.score
+                                ? passwordCheck.score === 3
+                                  ? "bg-emerald-500"
+                                  : passwordCheck.score === 2
+                                  ? "bg-amber-400"
+                                  : "bg-accent"
+                                : "bg-border-subtle"
+                            }`}
+                          />
+                        ))}
+                      </div>
+                      <p
+                        className={`flex items-center gap-1 text-[10px] font-mono ${
+                          passwordCheck.isLengthValid
+                            ? "text-emerald-500"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {passwordCheck.isLengthValid ? (
+                          <Check size={11} className="shrink-0" />
+                        ) : (
+                          <AlertCircle size={11} className="shrink-0" />
+                        )}
+                        <span>
+                          {!passwordCheck.withinMaxLength
+                            ? `Max ${PASSWORD_MAX_LENGTH} characters (${passwordCheck.len}/${PASSWORD_MAX_LENGTH})`
+                            : passwordCheck.hasMinLength
+                            ? `8–128 characters (${passwordCheck.len})`
+                            : `At least ${PASSWORD_MIN_LENGTH} characters (${passwordCheck.len}/${PASSWORD_MIN_LENGTH})`}
+                        </span>
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <SignupErrorBanner
+                  errorObj={signupError}
+                  fallbackText={error}
+                  currentStep="register"
+                  onSwitchToLogin={onSwitchToLogin}
+                  onGoStep={goStep}
+                  onRetry={handleRequestOtp}
+                  retrying={loading}
+                />
 
                 <GlassButton
                   type="submit"
-                  disabled={loading || effectiveUsernameStatus === "taken"}
-                  className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all shadow-md shadow-accent/20 mt-3 cursor-pointer disabled:opacity-50"
+                  disabled={
+                    loading ||
+                    effectiveUsernameStatus === "taken" ||
+                    effectiveUsernameStatus === "invalid" ||
+                    !passwordCheck.isLengthValid
+                  }
+                  className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.97] transition-[transform,opacity] duration-150 ease-out shadow-md shadow-accent/20 mt-3 cursor-pointer disabled:opacity-50"
                 >
                   {loading ? "Sending code..." : "Continue"}
                   <ArrowRight size={16} />
@@ -503,7 +797,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   <div className="w-10 h-10 bg-accent text-accent-fg rounded-xl flex items-center justify-center shadow-md shadow-accent/20">
                     <ShieldCheck size={20} />
                   </div>
-                  {otpVerified && (
+                  {signupOtpVerified && (
                     <motion.span
                       initial={{ opacity: 0, scale: 0.9 }}
                       animate={{ opacity: 1, scale: 1 }}
@@ -543,13 +837,13 @@ const SignupForm = ({ onSwitchToLogin }) => {
                       inputMode="numeric"
                       maxLength={1}
                       value={val}
-                      disabled={otpVerifying || otpVerified}
+                      disabled={otpVerifying || signupOtpVerified}
                       onChange={(e) => onCodeChange(i, e.target.value)}
                       onKeyDown={(e) => onCodeKeyDown(i, e)}
-                      className={`w-full h-12 text-center text-lg font-bold rounded-xl outline-none transition-all ${
-                        otpError
+                      className={`w-full h-12 text-center text-lg font-bold rounded-xl outline-none transition-[border-color,box-shadow,background-color] duration-150 ${
+                        otpErrorObj
                           ? "bg-rose-500/5 text-text-primary border border-rose-500 focus:ring-2 focus:ring-rose-500/20"
-                          : otpVerified
+                          : signupOtpVerified
                           ? "bg-emerald-500/10 text-emerald-500 border border-emerald-500/40"
                           : "bg-surface-elevated text-text-primary border border-border-subtle focus:border-accent focus:ring-2 focus:ring-accent-soft"
                       }`}
@@ -557,28 +851,33 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   ))}
                 </motion.div>
 
-                {otpError ? (
-                  <p className="text-xs text-rose-500 font-semibold">{otpError}</p>
-                ) : null}
+                <SignupErrorBanner
+                  errorObj={otpErrorObj || signupError}
+                  fallbackText={error}
+                  currentStep="verify"
+                  onSwitchToLogin={onSwitchToLogin}
+                  onGoStep={goStep}
+                  onRetry={handleResendCode}
+                  retrying={loading}
+                />
 
                 <GlassButton
                   type="submit"
                   disabled={
                     otpVerifying ||
-                    otpVerified ||
-                    verificationCode.join("").length < 6
+                    (!signupOtpVerified && verificationCode.join("").length < 6)
                   }
-                  className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all shadow-md shadow-accent/20 cursor-pointer disabled:opacity-50"
+                  className="w-full py-3 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.97] transition-[transform,opacity] duration-150 ease-out shadow-md shadow-accent/20 cursor-pointer disabled:opacity-50"
                 >
                   {otpVerifying ? (
                     <>
                       <Loader2 size={16} className="animate-spin" />
                       <span>Verifying...</span>
                     </>
-                  ) : otpVerified ? (
+                  ) : signupOtpVerified ? (
                     <>
-                      <CheckCircle2 size={16} />
-                      <span>Verified</span>
+                      <span>Continue</span>
+                      <ArrowRight size={16} />
                     </>
                   ) : (
                     <>
@@ -593,11 +892,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
                 <button
                   type="button"
                   disabled={loading || otpVerifying || resendCooldown > 0}
-                  onClick={async () => {
-                    setOtpError("");
-                    const ok = await requestVerificationCode();
-                    if (ok) setResendCooldown(60);
-                  }}
+                  onClick={handleResendCode}
                   className="text-xs font-semibold text-accent hover:underline disabled:text-text-muted disabled:no-underline cursor-pointer disabled:cursor-default"
                 >
                   {resendCooldown > 0
@@ -619,6 +914,13 @@ const SignupForm = ({ onSwitchToLogin }) => {
               transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             >
               <header className="mb-4 text-left">
+                <button
+                  type="button"
+                  onClick={() => goStep("verify", -1)}
+                  className="flex items-center gap-1 text-[10px] font-bold text-text-muted uppercase hover:text-accent mb-2 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={12} /> Back
+                </button>
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 bg-accent-soft border border-accent/25 text-accent rounded-xl flex items-center justify-center shrink-0">
                     <Briefcase size={18} />
@@ -729,9 +1031,15 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   </AnimatePresence>
                 </div>
 
-                {error ? (
-                  <p className="text-xs text-rose-500 font-semibold">{error}</p>
-                ) : null}
+                <SignupErrorBanner
+                  errorObj={signupError}
+                  fallbackText={error}
+                  currentStep="role-field"
+                  onSwitchToLogin={onSwitchToLogin}
+                  onGoStep={goStep}
+                  onRetry={handleSkipPersonalization}
+                  retrying={loading}
+                />
 
                 <div className="pt-1 space-y-2">
                   <GlassButton
@@ -740,7 +1048,7 @@ const SignupForm = ({ onSwitchToLogin }) => {
                       !personalizationForm.role || !personalizationForm.field
                     }
                     onClick={() => goStep("qualification", 1)}
-                    className="w-full py-2.5 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-45"
+                    className="w-full py-2.5 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.97] transition-[transform,opacity] duration-150 ease-out cursor-pointer disabled:opacity-45"
                   >
                     Continue
                     <ArrowRight size={15} />
@@ -816,15 +1124,31 @@ const SignupForm = ({ onSwitchToLogin }) => {
                   })}
                 </div>
 
-                {error ? (
-                  <p className="text-xs text-rose-500 font-semibold">{error}</p>
-                ) : null}
+                <SignupErrorBanner
+                  errorObj={signupError}
+                  fallbackText={error}
+                  currentStep="qualification"
+                  onSwitchToLogin={onSwitchToLogin}
+                  onGoStep={goStep}
+                  onRetry={() =>
+                    verifyAndRegister({
+                      ...personalizationForm,
+                      isComplete: true,
+                    }).then((ok) => {
+                      if (ok) {
+                        setCalibrationStage(0);
+                        goStep("calibrating", 1);
+                      }
+                    })
+                  }
+                  retrying={loading}
+                />
 
                 <div className="pt-1 space-y-2">
                   <GlassButton
                     type="submit"
                     disabled={loading || !personalizationForm.qualification}
-                    className="w-full py-2.5 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-45"
+                    className="w-full py-2.5 bg-linear-to-r from-[var(--color-accent)] to-[var(--color-accent-secondary)] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 hover:opacity-95 active:scale-[0.97] transition-[transform,opacity] duration-150 ease-out cursor-pointer disabled:opacity-45"
                   >
                     {loading ? "Personalizing..." : "Finish & Personalize"}
                     <CheckCircle2 size={15} />

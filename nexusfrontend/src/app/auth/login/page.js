@@ -10,13 +10,25 @@ import LoginForm from "@/components/auth/LoginForm";
 import SignupForm from "@/components/auth/SignupForm";
 import { CheckCircle2 } from "lucide-react";
 
-const AuthViewSync = ({ switchView }) => {
+const AuthViewSync = ({ authView, switchView }) => {
   const searchParams = useSearchParams();
   useEffect(() => {
-    if (searchParams.get("view") === "signup") {
+    const liveParams =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search)
+        : searchParams;
+    const modeParam = (liveParams.get("mode") || "").toLowerCase();
+    const viewParam = (liveParams.get("view") || "").toLowerCase();
+    const wantsSignup = modeParam === "signup" || viewParam === "signup";
+    const targetView = wantsSignup ? "signup" : "login";
+
+    if (targetView !== authView) {
+      switchView(targetView);
+    } else if (wantsSignup && viewParam === "signup" && modeParam !== "signup") {
+      // Normalize legacy ?view=signup to canonical ?mode=signup
       switchView("signup");
     }
-  }, [searchParams, switchView]);
+  }, [searchParams, authView, switchView]);
   return null;
 };
 
@@ -26,7 +38,7 @@ const AuthPage = () => {
   return (
     <div className="auth-page-root relative h-screen max-h-screen w-full bg-canvas text-text-primary overflow-hidden flex flex-col transition-colors duration-200">
       <Suspense fallback={null}>
-        <AuthViewSync switchView={switchView} />
+        <AuthViewSync authView={authView} switchView={switchView} />
       </Suspense>
       {/* --- LIGHTWEIGHT CSS NEURAL MESH BACKGROUND --- */}
       <div className="fixed inset-0 z-0 pointer-events-none" aria-hidden="true">

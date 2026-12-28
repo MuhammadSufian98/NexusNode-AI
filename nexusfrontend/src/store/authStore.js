@@ -5,11 +5,16 @@ import {
   getCurrentUser,
   loginUser,
   logoutUser,
+  parseSignupError,
   registerUser,
   verifyEmailOtp,
   updateTutorialPreference,
 } from "@/services/authApi";
 import { updatePersonalization } from "@/services/profileApi";
+import {
+  clearPersistedAuthStorage,
+  resetAuthRedirectGuard,
+} from "@/lib/httpClient";
 
 const defaultLoginForm = {
   identifier: "",
@@ -45,15 +50,47 @@ const setSessionMarker = () => {
 };
 
 const clearSessionMarker = () => {
-  if (typeof document === "undefined") return;
-  const secureAttr =
-    typeof window !== "undefined" && window.location.protocol === "https:"
-      ? "; Secure"
-      : "";
-  document.cookie = `nn_session=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
-  document.cookie = `token=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
-  document.cookie = `jwt=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
-  document.cookie = `auth_token=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  clearPersistedAuthStorage();
+};
+
+const purgeClientWorkspaceCaches = () => {
+  import("@/store/useDocumentStore")
+    .then(({ useDocumentStore }) => {
+      useDocumentStore.getState().stopPolling();
+      useDocumentStore.setState({
+        documents: [],
+        documentGroups: [],
+        activeGroupId: null,
+        selectedDocument: null,
+        selectedDocumentIds: [],
+        isLoading: false,
+        isLoadingGroups: false,
+      });
+    })
+    .catch(() => {});
+  import("@/store/useChatStore")
+    .then(({ useChatStore }) => {
+      useChatStore.setState({
+        messages: [],
+        activeChatId: null,
+      });
+    })
+    .catch(() => {});
+  import("@/lib/pdfBlobCache")
+    .then(({ clearPdfBlobCache }) => clearPdfBlobCache())
+    .catch(() => {});
+};
+
+const isAuthUserNotFoundError = (err) => {
+  const data = err?.response?.data;
+  const code = String(data?.code || data?.errorCode || "").toLowerCase();
+  const message = String(data?.message || data?.error || "").toLowerCase();
+  return (
+    code === "auth_user_not_found" ||
+    code.includes("user_not_found") ||
+    message.includes("auth_user_not_found") ||
+    message.includes("user not found")
+  );
 };
 
 export const DEFAULT_QUOTA = {
@@ -280,6 +317,8 @@ export const useAuth = create((set, get) => ({
   quota: DEFAULT_QUOTA,
   isAuthenticated: false,
   authChecked: false,
+  authStatus: "loading", // "loading" | "authenticated" | "unauthenticated"
+  authFailureReason: null,
   serverOffline: false,
 
   updateQuota: (nextQuota) =>
@@ -329,6 +368,7 @@ export const useAuth = create((set, get) => ({
   signupForm: { ...defaultSignupForm },
   personalizationForm: { ...defaultPersonalization },
   signupStep: "register",
+  signupOtpVerified: false,
   verificationCode: [...defaultOtp],
 
   loginShowPass: false,
@@ -336,19 +376,45 @@ export const useAuth = create((set, get) => ({
 
   loading: false,
   error: "",
+  signupError: null,
 
-  clearError: () => set({ error: "" }),
+  clearError: () => set({ error: "", signupError: null }),
 
-  switchView: (view) =>
+  setSignupOtpVerified: (verified) =>
+    set({ signupOtpVerified: Boolean(verified) }),
+
+  switchView: (view) => {
+    const nextView = view === "signup" ? "signup" : "login";
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/auth")) {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("view");
+        if (nextView === "signup") {
+          url.searchParams.set("mode", "signup");
+        } else {
+          url.searchParams.delete("mode");
+        }
+        const nextUrl = `${url.pathname}${url.search}${url.hash}`;
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        if (nextUrl !== currentUrl) {
+          window.history.replaceState(window.history.state, "", nextUrl);
+        }
+      } catch {
+        // ignore URL sync errors
+      }
+    }
     set({
-      direction: view === "signup" ? 1 : -1,
-      authView: view,
+      direction: nextView === "signup" ? 1 : -1,
+      authView: nextView,
       signupStep: "register",
+      signupOtpVerified: false,
       verificationCode: [...defaultOtp],
       loginShowPass: false,
       signupShowPass: false,
       error: "",
-    }),
+      signupError: null,
+    });
+  },
 
   setLoginField: (field, value) =>
     set((state) => ({
@@ -359,12 +425,29 @@ export const useAuth = create((set, get) => ({
     })),
 
   setSignupField: (field, value) =>
-    set((state) => ({
-      signupForm: {
+    set((state) => {
+      const nextSignupForm = {
         ...state.signupForm,
         [field]: value,
-      },
-    })),
+      };
+      // If email changes, invalidate any prior OTP verification so stale codes can't be submitted.
+      if (
+        field === "email" &&
+        String(value ?? "").trim().toLowerCase() !==
+          String(state.signupForm.email ?? "").trim().toLowerCase()
+      ) {
+        return {
+          signupForm: nextSignupForm,
+          signupOtpVerified: false,
+          verificationCode: [...defaultOtp],
+          error: "",
+          signupError: null,
+        };
+      }
+      return {
+        signupForm: nextSignupForm,
+      };
+    }),
 
   setPersonalizationField: (field, value) =>
     set((state) => ({
@@ -385,31 +468,104 @@ export const useAuth = create((set, get) => ({
   toggleSignupPass: () =>
     set((state) => ({ signupShowPass: !state.signupShowPass })),
 
-  setSignupStep: (step) => set({ signupStep: step, error: "" }),
+  setSignupStep: (step) => set({ signupStep: step, error: "", signupError: null }),
 
   requestVerificationCode: async () => {
     const { signupForm } = get();
-    set({ loading: true, error: "" });
+    const cleanEmail = String(signupForm.email || "").trim().toLowerCase();
+    if (!cleanEmail || !/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      const parsed = {
+        status: 400,
+        code: "INVALID_EMAIL",
+        message: "Please enter a valid email address.",
+        fieldErrors: { email: "Please enter a valid email address." },
+        retryable: false,
+        isValidation: true,
+      };
+      set({ loading: false, error: parsed.message, signupError: parsed });
+      return false;
+    }
+
+    set({ loading: true, error: "", signupError: null });
     try {
-      await verifyEmailOtp(signupForm.email);
-      set({ signupStep: "verify", loading: false, error: "" });
+      await verifyEmailOtp(cleanEmail);
+      set((state) => ({
+        signupForm: { ...state.signupForm, email: cleanEmail },
+        signupOtpVerified: false,
+        verificationCode: [...defaultOtp],
+        signupStep: "verify",
+        loading: false,
+        error: "",
+        signupError: null,
+      }));
       return true;
     } catch (err) {
-      set({ loading: false, error: err.message || "Failed to send code" });
+      const parsed = parseSignupError(err, "Failed to send verification code. Please try again.");
+      set({ loading: false, error: parsed.message, signupError: parsed });
       return false;
     }
   },
 
   verifyAndRegister: async (personalizationOverride = null) => {
-    const { signupForm, verificationCode, personalizationForm } = get();
-    set({ loading: true, error: "" });
-    try {
-      const code = verificationCode.join("");
-      const cleanUsername = String(signupForm.username || "")
-        .trim()
-        .toLowerCase()
-        .replace(/^@+/, "");
+    const {
+      signupForm,
+      verificationCode,
+      personalizationForm,
+      signupOtpVerified,
+    } = get();
 
+    const cleanEmail = String(signupForm.email || "").trim().toLowerCase();
+    const cleanName = String(signupForm.alias || "").trim();
+    const cleanUsername = String(signupForm.username || "")
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, "");
+    const password = typeof signupForm.password === "string" ? signupForm.password : "";
+    const code = verificationCode.join("").trim();
+
+    // Guard against missing/stale draft data before hitting /api/auth/register
+    if (!cleanEmail || !cleanName || !cleanUsername || !password) {
+      const parsed = {
+        status: 400,
+        code: "MISSING_FIELDS",
+        message: "Please complete your account details before finishing signup.",
+        fieldErrors: {},
+        retryable: false,
+        isValidation: true,
+      };
+      set({ loading: false, error: parsed.message, signupError: parsed });
+      return false;
+    }
+
+    if (password.length < 8 || password.length > 128) {
+      const parsed = {
+        status: 400,
+        code: "INVALID_PASSWORD",
+        message: "Password must be between 8 and 128 characters.",
+        fieldErrors: { password: "Password must be between 8 and 128 characters." },
+        retryable: false,
+        isValidation: true,
+      };
+      set({ loading: false, error: parsed.message, signupError: parsed });
+      return false;
+    }
+
+    if (!signupOtpVerified || code.length !== 6) {
+      const parsed = {
+        status: 400,
+        code: "OTP_REQUIRED",
+        message: "Please verify your 6-digit email code before creating your account.",
+        fieldErrors: { code: "Email verification code is missing or expired." },
+        retryable: false,
+        isValidation: true,
+        isOtpError: true,
+      };
+      set({ loading: false, error: parsed.message, signupError: parsed });
+      return false;
+    }
+
+    set({ loading: true, error: "", signupError: null });
+    try {
       const pSource = personalizationOverride || personalizationForm;
       const resolvedRole =
         pSource.role === "Other"
@@ -427,54 +583,74 @@ export const useAuth = create((set, get) => ({
         isComplete: Boolean(pSource.isComplete),
       };
 
-      await registerUser({
-        email: signupForm.email,
-        password: signupForm.password,
-        full_name: signupForm.alias,
-        username: cleanUsername || undefined,
+      const registerPayload = await registerUser({
+        email: cleanEmail,
+        password,
+        full_name: cleanName,
+        username: cleanUsername,
         code,
         personalization: personalizationPayload,
       });
 
-      const loginPayload = await loginUser({
-        identifier: signupForm.email,
-        password: signupForm.password,
-      });
+      // Use token & user directly from /api/auth/register (201) to avoid a redundant
+      // login request that can fail after the TempCode has already been consumed.
+      let authPayload = registerPayload;
+      let token =
+        authPayload?.token || authPayload?.accessToken || authPayload?.data?.token;
+      let rawUserObj = authPayload?.user || authPayload?.data?.user;
 
-      const token = loginPayload?.token || loginPayload?.accessToken || loginPayload?.data?.token;
+      if (!token || !rawUserObj) {
+        authPayload = await loginUser({
+          identifier: cleanEmail,
+          password,
+        });
+        token =
+          authPayload?.token || authPayload?.accessToken || authPayload?.data?.token;
+        rawUserObj = authPayload?.user || authPayload?.data?.user;
+      }
+
       if (token && typeof window !== "undefined") {
         localStorage.setItem("token", token);
       }
 
-      const loginUserObj = sanitizeUser(
-        loginPayload?.user || loginPayload?.data?.user
-      );
-      const quota = normalizeQuotaFromUser(loginUserObj, get().quota);
-      const user = loginUserObj
+      const registeredUserObj = sanitizeUser(rawUserObj);
+      const quota = normalizeQuotaFromUser(registeredUserObj, get().quota);
+      const user = registeredUserObj
         ? applyLocalTutorialOverride({
-            ...loginUserObj,
+            ...registeredUserObj,
             personalization:
-              loginUserObj.personalization || personalizationPayload,
+              registeredUserObj.personalization || personalizationPayload,
             quota,
           })
         : null;
 
+      resetAuthRedirectGuard();
       set({
         user,
         quota,
         isAuthenticated: true,
         authChecked: true,
+        authStatus: "authenticated",
+        authFailureReason: null,
         hydrated: true,
         serverOffline: false,
+        signupOtpVerified: true,
         loading: false,
         error: "",
+        signupError: null,
       });
 
       setSessionMarker();
 
       return true;
     } catch (err) {
-      set({ loading: false, error: err.message || "Verification failed" });
+      const parsed = parseSignupError(err, "Registration failed. Please try again.");
+      set({
+        loading: false,
+        error: parsed.message,
+        signupError: parsed,
+        ...(parsed.isOtpError ? { signupOtpVerified: false } : {}),
+      });
       return false;
     }
   },
@@ -532,11 +708,14 @@ export const useAuth = create((set, get) => ({
       const quota = normalizeQuotaFromUser(rawUser, get().quota);
       const user = rawUser ? applyLocalTutorialOverride({ ...rawUser, quota }) : null;
 
+      resetAuthRedirectGuard();
       set({
         user,
         quota,
         isAuthenticated: true,
         authChecked: true,
+        authStatus: "authenticated",
+        authFailureReason: null,
         hydrated: true,
         serverOffline: false,
         loading: false,
@@ -556,7 +735,11 @@ export const useAuth = create((set, get) => ({
     if (inFlightFetchMe) return inFlightFetchMe;
 
     inFlightFetchMe = (async () => {
-      set({ loading: true, error: "" });
+      set({
+        loading: true,
+        error: "",
+        authStatus: get().isAuthenticated ? "authenticated" : "loading",
+      });
       try {
         const mePayload = await getCurrentUser();
         const extractedUser =
@@ -565,11 +748,31 @@ export const useAuth = create((set, get) => ({
         const quota = normalizeQuotaFromUser(rawUser, get().quota);
         const user = rawUser ? applyLocalTutorialOverride({ ...rawUser, quota }) : null;
 
+        if (!user) {
+          clearSessionMarker();
+          purgeClientWorkspaceCaches();
+          set({
+            user: null,
+            quota: DEFAULT_QUOTA,
+            isAuthenticated: false,
+            authChecked: true,
+            authStatus: "unauthenticated",
+            authFailureReason: "session_expired",
+            hydrated: true,
+            serverOffline: false,
+            loading: false,
+          });
+          return null;
+        }
+
+        resetAuthRedirectGuard();
         set({
           user,
           quota,
           isAuthenticated: true,
           authChecked: true,
+          authStatus: "authenticated",
+          authFailureReason: null,
           hydrated: true,
           serverOffline: false,
           loading: false,
@@ -577,6 +780,7 @@ export const useAuth = create((set, get) => ({
         setSessionMarker();
         return user;
       } catch (err) {
+        const status = err?.response?.status;
         const isNetworkOffline =
           !err?.response &&
           (err?.code === "ERR_NETWORK" ||
@@ -587,6 +791,7 @@ export const useAuth = create((set, get) => ({
         if (isNetworkOffline) {
           set({
             authChecked: true,
+            authStatus: get().isAuthenticated ? "authenticated" : "unauthenticated",
             hydrated: true,
             serverOffline: true,
             loading: false,
@@ -594,19 +799,30 @@ export const useAuth = create((set, get) => ({
           return null;
         }
 
+        const failureReason =
+          status === 401 && isAuthUserNotFoundError(err)
+            ? "auth_user_not_found"
+            : "session_expired";
+
+        clearSessionMarker();
+        purgeClientWorkspaceCaches();
         set({
           user: null,
           quota: DEFAULT_QUOTA,
           isAuthenticated: false,
           authChecked: true,
+          authStatus: "unauthenticated",
+          authFailureReason: failureReason,
           hydrated: true,
           serverOffline: false,
           loading: false,
         });
-        clearSessionMarker();
         return null;
       } finally {
         inFlightFetchMe = null;
+        if (get().loading) {
+          set({ loading: false });
+        }
       }
     })();
 
@@ -615,9 +831,13 @@ export const useAuth = create((set, get) => ({
 
   hydrateSession: async () => {
     if (inFlightFetchMe) return inFlightFetchMe;
-    if (get().hydrated && get().authChecked && !get().serverOffline) return get().user;
-    if (get().hydrated && !get().serverOffline) return get().user;
-    return get().fetchMe();
+    const state = get();
+    if (state.authStatus === "unauthenticated" && state.authChecked && !state.serverOffline) {
+      return null;
+    }
+    if (state.hydrated && state.authChecked && !state.serverOffline) return state.user;
+    if (state.hydrated && !state.serverOffline) return state.user;
+    return state.fetchMe();
   },
 
   resetAuthFlow: () =>
@@ -627,10 +847,12 @@ export const useAuth = create((set, get) => ({
       personalizationForm: { ...defaultPersonalization },
       verificationCode: [...defaultOtp],
       signupStep: "register",
+      signupOtpVerified: false,
       loginShowPass: false,
       signupShowPass: false,
       loading: false,
       error: "",
+      signupError: null,
     }),
 
   logout: async () => {
@@ -651,16 +873,20 @@ export const useAuth = create((set, get) => ({
       quota: DEFAULT_QUOTA,
       isAuthenticated: false,
       authChecked: true,
+      authStatus: "unauthenticated",
+      authFailureReason: null,
       hydrated: true,
       loginForm: { ...defaultLoginForm },
       signupForm: { ...defaultSignupForm },
       personalizationForm: { ...defaultPersonalization },
       verificationCode: [...defaultOtp],
       signupStep: "register",
+      signupOtpVerified: false,
       loginShowPass: false,
       signupShowPass: false,
       loading: false,
       error: "",
+      signupError: null,
     });
 
     // Stop active document polling and purge cached documents, chats, & PDF binaries
@@ -669,8 +895,12 @@ export const useAuth = create((set, get) => ({
         useDocumentStore.getState().stopPolling();
         useDocumentStore.setState({
           documents: [],
+          documentGroups: [],
+          activeGroupId: null,
           selectedDocument: null,
           selectedDocumentIds: [],
+          isLoading: false,
+          isLoadingGroups: false,
         });
       })
       .catch(() => {});

@@ -97,6 +97,8 @@ export default function Dashboard() {
     setShowTutorial,
     isAuthenticated,
     authChecked,
+    authStatus,
+    authFailureReason,
     loading: authLoading,
     serverOffline,
   } = useAuth();
@@ -181,20 +183,34 @@ export default function Dashboard() {
   }, [hydrateSession]);
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (authStatus === "authenticated") {
       fetchDocuments();
     }
-  }, [isAuthenticated, fetchDocuments]);
+  }, [authStatus, fetchDocuments]);
 
   // Auth routing guard (skip redirect when backend is offline so user can retry)
   useEffect(() => {
-    if (authChecked && !isAuthenticated && !serverOffline && !hasRedirectedRef.current) {
+    if (
+      authStatus === "unauthenticated" &&
+      !serverOffline &&
+      !hasRedirectedRef.current
+    ) {
       hasRedirectedRef.current = true;
-      router.replace("/auth/login");
-    } else if (isAuthenticated) {
+      const params = new URLSearchParams();
+      if (authFailureReason === "auth_user_not_found") {
+        params.set("mode", "signup");
+      }
+      params.set("reason", "session_expired");
+      const targetUrl = `/auth/login?${params.toString()}`;
+      if (typeof window !== "undefined") {
+        window.location.replace(targetUrl);
+      } else {
+        router.replace(targetUrl);
+      }
+    } else if (authStatus === "authenticated") {
       hasRedirectedRef.current = false;
     }
-  }, [authChecked, isAuthenticated, serverOffline, router]);
+  }, [authStatus, authFailureReason, serverOffline, router]);
 
   // Listen for manual tour replay (Settings / Nexo menu)
   useEffect(() => {
@@ -285,7 +301,7 @@ export default function Dashboard() {
     setIsTourOpen(false);
   }, []);
 
-  if (!authChecked) {
+  if (authStatus === "loading") {
     return (
       <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
         <div className="flex flex-col items-center gap-3">
@@ -311,7 +327,7 @@ export default function Dashboard() {
         variant="offline"
         onRetry={async () => {
           const userObj = await fetchMe();
-          if (userObj) {
+          if (userObj && useAuth.getState().authStatus === "authenticated") {
             fetchDocuments();
           }
         }}
@@ -319,19 +335,8 @@ export default function Dashboard() {
     );
   }
 
-  if (authChecked && !isAuthenticated) {
-    return (
-      <div className="h-dvh w-screen bg-canvas flex flex-col items-center justify-center font-sans select-none">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-surface border border-border-subtle flex items-center justify-center text-accent">
-            <Loader2 size={18} className="animate-spin text-accent" />
-          </div>
-          <p className="text-xs font-semibold text-text-primary">
-            Redirecting to sign in...
-          </p>
-        </div>
-      </div>
-    );
+  if (authStatus === "unauthenticated") {
+    return null;
   }
 
   return (

@@ -14,14 +14,21 @@ export default function LayoutWrapper({ children }) {
   const palette = useThemeStore((state) => state.palette);
   const applyCssVariables = useThemeStore((state) => state.applyCssVariables);
 
-  useEffect(() => {
-    hydrateSession();
-    applyCssVariables(palette);
-  }, [hydrateSession, applyCssVariables, palette]);
-
   const isDashboard =
     Boolean(pathname?.startsWith("/dashboard") || pathname?.startsWith("/auth"));
+  const isAuthRoute = Boolean(pathname?.startsWith("/auth"));
   const isHome = pathname === "/";
+
+  useEffect(() => {
+    applyCssVariables(palette);
+  }, [applyCssVariables, palette]);
+
+  useEffect(() => {
+    if (isAuthRoute) {
+      return;
+    }
+    hydrateSession();
+  }, [hydrateSession, isAuthRoute]);
 
   return (
     <SmoothScrollProvider>

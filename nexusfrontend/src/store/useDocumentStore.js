@@ -7,6 +7,7 @@ import { triggerNexoReaction } from "@/lib/nexoEvents";
 import { formatDocument, createInitialDocument } from "@/types/schemas";
 import { normalizeMathGlyphs } from "@/utils/chatUtils";
 import { useUiStore } from "./useUiStore";
+import { useAuth } from "./authStore";
 
 /**
  * Domain store for Document Vault operations
@@ -112,11 +113,16 @@ export const useDocumentStore = create((set, get) => ({
 
   // Polling management for background vector indexing (4s cadence for first 60s, then 15s)
   triggerPolling: () => {
+    if (useAuth.getState().authStatus !== "authenticated") return;
     if (pollerTimeout) return;
     currentDelay = 4000;
     pollAttempts = 0;
 
     const checkAndPoll = async () => {
+      if (useAuth.getState().authStatus !== "authenticated") {
+        get().stopPolling();
+        return;
+      }
       const docs = get().documents;
       const hasProcessing = docs.some(
         (d) => d.status === "processing" || d.status === "pending" || d.status === "chunking"
@@ -168,6 +174,10 @@ export const useDocumentStore = create((set, get) => ({
 
   // 1. Fetch Documents from Vault
   fetchDocuments: async (options = {}) => {
+    if (useAuth.getState().authStatus !== "authenticated") {
+      set({ isLoading: false });
+      return [];
+    }
     try {
       if (!options.silent) set({ isLoading: true });
       const data = await documentsApi.fetchDocuments();
@@ -439,6 +449,10 @@ export const useDocumentStore = create((set, get) => ({
   },
 
   fetchDocumentGroups: async () => {
+    if (useAuth.getState().authStatus !== "authenticated") {
+      set({ isLoadingGroups: false });
+      return [];
+    }
     set({ isLoadingGroups: true });
     try {
       const res = await documentsApi.fetchDocumentGroups();
