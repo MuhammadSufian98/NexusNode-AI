@@ -147,18 +147,9 @@ const sendVerificationCode = async (
     },
   );
 
-  logger.info("auth_smtp_handshake_start", {
-    context: contextLabel,
-    email: maskEmail(email),
-  });
-
-  try {
-    await mailTransporter.sendMail({
-      from: `"NexusNode AI" <${process.env.GMAIL_USER}>`,
-      to: email,
-      subject: "🔐 Secure Access: Your Neural Verification Code",
-      text: `Your NexusNode AI verification code is ${otpCode}. It expires in 5 minutes.`,
-      html: `
+  const subject = "🔐 Secure Access: Your Neural Verification Code";
+  const text = `Your NexusNode AI verification code is ${otpCode}. It expires in 5 minutes.`;
+  const html = `
           <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f8fafc; padding: 40px 20px; color: #1e293b;">
             <div style="max-width: 500px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 24px; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);">
               
@@ -195,7 +186,68 @@ const sendVerificationCode = async (
               </div>
             </div>
           </div>
-        `,
+        `;
+
+  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  if (resendApiKey) {
+    logger.info("auth_resend_handshake_start", {
+      context: contextLabel,
+      email: maskEmail(email),
+    });
+
+    try {
+      const from = process.env.EMAIL_FROM?.trim() || "NexusNode AI <onboarding@resend.dev>";
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendApiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [email],
+          subject,
+          text,
+          html,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.text().catch(() => "");
+        throw new Error(`Resend API error (${response.status}): ${errorBody.slice(0, 300)}`);
+      }
+
+      logger.info("auth_resend_handshake_success", {
+        context: contextLabel,
+        email: maskEmail(email),
+      });
+      return;
+    } catch (error) {
+      logger.error("auth_resend_handshake_failed", {
+        context: contextLabel,
+        email: maskEmail(email),
+        error: error.message,
+      });
+      const deliveryError = new Error("Email delivery failed");
+      deliveryError.statusCode = 503;
+      deliveryError.code = "EMAIL_DELIVERY_FAILED";
+      throw deliveryError;
+    }
+  }
+
+  logger.info("auth_smtp_handshake_start", {
+    context: contextLabel,
+    email: maskEmail(email),
+  });
+
+  try {
+    await mailTransporter.sendMail({
+      from: `"NexusNode AI" <${process.env.GMAIL_USER}>`,
+      to: email,
+      subject,
+      text,
+      html,
     });
     logger.info("auth_smtp_handshake_success", {
       context: contextLabel,
@@ -313,6 +365,12 @@ export const verifyEmail = async (req, res) => {
       expires_in_seconds: 300,
     });
   } catch (error) {
+    if (error?.code === "EMAIL_DELIVERY_FAILED" || error?.statusCode === 503) {
+      return res.status(503).json({
+        code: "EMAIL_DELIVERY_FAILED",
+        message: "Failed to send verification code. Please try again shortly.",
+      });
+    }
     return res
       .status(500)
       .json({ message: "Failed to send verification code" });
